@@ -98,13 +98,11 @@ XRCORE_API void _decorate(LPSTR dest, LPCSTR src)
 
 BOOL CInifile::Sect::line_exist(LPCSTR L, LPCSTR* val)
 {
-	auto A = std::lower_bound(Data.begin(), Data.end(), L, item_comparator());
-	if (A != Data.end() && xr_strcmp(*A->first, L) == 0)
-	{
-		if (val) *val = *A->second;
-		return TRUE;
-	}
-	return FALSE;
+	const Item* I = find_item(L);
+	if (!I)
+		return FALSE;
+	if (val) *val = *I->second;
+	return TRUE;
 }
 
 // Initialize the static cache member
@@ -163,6 +161,10 @@ static IC u32 sect_hash(LPCSTR s)
 	return h;
 }
 
+// Sections below this size are searched linearly-ish (a binary search of a handful of names),
+// an index for them would cost more memory than the compares it saves
+static constexpr size_t k_line_index_min = 32;
+
 void CInifile::BuildSectIndex()
 {
 	SectIndex& X = m_sect_index;
@@ -205,6 +207,74 @@ void CInifile::BuildSectIndex()
 	}
 	X.data = DATA.data();
 	X.size = DATA.size();
+}
+
+void CInifile::Sect::BuildLineIndex() const
+{
+	const size_t n = Data.size();
+	m_line_data = Data.data();
+	m_line_size = n;
+	m_line_mask = 0;
+	// Small sections: the binary search is quick enough, no memory for an index
+	if (n < k_line_index_min)
+	{
+		if (!m_line_index.empty())
+			xr_vector<u64>().swap(m_line_index);
+		return;
+	}
+	u32 cap = 64;
+	while (cap < n * 2)
+		cap <<= 1;
+	m_line_index.assign(cap, 0);
+	m_line_mask = cap - 1;
+	for (size_t p = 0; p < n; p++)
+	{
+		LPCSTR name = *Data[p].first;
+		const u32 h = sect_hash(name);
+		u32 i = h & m_line_mask;
+		bool known = false;
+		for (; m_line_index[i]; i = (i + 1) & m_line_mask)
+		{
+			const u64 v = m_line_index[i];
+			// The same name twice: the binary search finds the first one
+			if (u32(v >> 32) == h && xr_strcmp(*Data[u32(v) - 1].first, name) == 0)
+			{
+				known = true;
+				break;
+			}
+		}
+		if (!known)
+			m_line_index[i] = (u64(h) << 32) | u64(p + 1);
+	}
+}
+
+const CInifile::Item* CInifile::Sect::find_item(LPCSTR L) const
+{
+	if (!L)
+		return nullptr;
+
+	if (Data.size() < k_line_index_min)
+	{
+		auto A = std::lower_bound(Data.begin(), Data.end(), L, item_comparator());
+		if (A != Data.end() && xr_strcmp(*A->first, L) == 0)
+			return &*A;
+		return nullptr;
+	}
+
+	if (!line_index_ok())
+		BuildLineIndex();
+
+	const u32 h = sect_hash(L);
+	for (u32 i = h & m_line_mask; m_line_index[i]; i = (i + 1) & m_line_mask)
+	{
+		const u64 v = m_line_index[i];
+		if (u32(v >> 32) != h)
+			continue;
+		const Item* I = &Data[u32(v) - 1];
+		if (xr_strcmp(*I->first, L) == 0)
+			return I;
+	}
+	return nullptr;
 }
 
 CInifile::RootCIt CInifile::FindSect(LPCSTR S) const
@@ -430,6 +500,7 @@ void CInifile::insert_item(Sect* tgt, Item& I)
 
 	// Just push back items, will be filtered later
 	I.insertionIndex = tgt->Data.size();
+	tgt->ResetLineIndex();
 	tgt->Data.push_back(I);
 }
 
@@ -587,6 +658,7 @@ void CInifile::StashCurrentSection(
 
 void CInifile::SortAndFilterSection(Sect& Data)
 {
+	Data.ResetLineIndex();
 	if (Data.Data.size() < 2) return;
 	
 	static shared_str DLTX_DELETE = "DLTX_DELETE";
@@ -1767,8 +1839,7 @@ BOOL CInifile::line_exist(LPCSTR S, LPCSTR L) const
 
 	// One lookup: r_section(S) is this section for a lower case name
 	const Sect& I = is_lower_name(S) ? *found : r_section(S);
-	auto A = std::lower_bound(I.Data.begin(), I.Data.end(), L, item_comparator());
-	return A != I.Data.end() && xr_strcmp(*A->first, L) == 0;
+	return I.find_item(L) != nullptr;
 }
 
 u32 CInifile::line_count(LPCSTR Sname) const
@@ -1801,6 +1872,15 @@ CInifile::Sect& CInifile::r_section(LPCSTR S) const
 	         "Empty section (null\\'') passed into CInifile::r_section(). See info above ^, check your configs and 'call stack'.")
 	; //--#SM+#--
 
+	// The section index is keyed by the stored (lower case) names: a lower case query needs no
+	// copy, and every r_string/line_exist comes through here for every value it reads
+	if (is_lower_name(S))
+	{
+		RootCIt Found = FindSect(S);
+		if (Found != DATA.end())
+			return const_cast<CInifile::Sect&>(*Found);
+	}
+
 	char section[256];
 	xr_strcpy(section, sizeof(section), S);
 	strlwr(section);
@@ -1821,8 +1901,8 @@ LPCSTR CInifile::r_string(LPCSTR S, LPCSTR L) const
 	}
 
 	Sect const& I = r_section(S);
-	auto A = std::lower_bound(I.Data.begin(), I.Data.end(), L, item_comparator());
-	if (A != I.Data.end() && xr_strcmp(*A->first, L) == 0)
+	const Item* A = I.find_item(L);
+	if (A)
 	{
 		shared_str V = A->second;
 		LPCSTR res = *V;
@@ -2062,6 +2142,7 @@ void CInifile::w_string(LPCSTR S, LPCSTR L, LPCSTR V, LPCSTR comment)
 	//#endif
 	auto it = std::lower_bound(data.Data.begin(), data.Data.end(), I.first, item_comparator());
 
+	data.ResetLineIndex();
 	if (it != data.Data.end() && it->first.equal(I.first))
 	{
 		// Check for "first" matching
@@ -2224,6 +2305,9 @@ void CInifile::remove_line(LPCSTR S, LPCSTR L)
 		Sect& data = r_section(S);
 		auto A = std::lower_bound(data.Data.begin(), data.Data.end(), L, item_comparator());
 		if (A != data.Data.end() && xr_strcmp(*A->first, L) == 0)
+		{
+			data.ResetLineIndex();
 			data.Data.erase(A);
+		}
 	}
 }

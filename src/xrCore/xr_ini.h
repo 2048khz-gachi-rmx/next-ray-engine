@@ -71,6 +71,34 @@ public:
 		Items Data;
 
 		BOOL line_exist(LPCSTR L, LPCSTR* val = 0);
+
+		// Lines are a sorted vector, searched with xr_strcmp: an [wpn_ak74] section inherits ~330 lines
+		// (150 own + default_weapon_params + its sound list), so every r_string/line_exist paid ~9 string
+		// compares and their cache misses, and a load reads ~250 values per object. This is the same
+		// open addressing index as CInifile::m_sect_index, over a section's lines instead of the file's
+		// sections. Positions in Data; valid while Data's buffer and size are the ones it was built for
+		// (reset wherever Data changes), rebuilt on the first lookup of a large section.
+		mutable xr_vector<u64> m_line_index; // hash << 32 | position + 1, 0 = empty
+		mutable u32 m_line_mask = 0;
+		mutable const Item* m_line_data = nullptr;
+		mutable size_t m_line_size = 0;
+
+		void BuildLineIndex() const;
+		IC void ResetLineIndex() const
+		{
+			if (!m_line_index.empty())
+				xr_vector<u64>().swap(m_line_index);
+			m_line_mask = 0;
+			m_line_data = nullptr;
+			m_line_size = 0;
+		}
+		IC bool line_index_ok() const
+		{
+			return m_line_mask && m_line_data == Data.data() && m_line_size == Data.size();
+		}
+		// nullptr when the line is not there; the item carries both the key and the value
+		const Item* find_item(LPCSTR L) const;
+		IC const Item* find_item(const shared_str& L) const { return find_item(*L); }
 	};
 
 	typedef xr_vector<Sect> Root;
