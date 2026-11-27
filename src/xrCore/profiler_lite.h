@@ -10,6 +10,8 @@ namespace xr_prof
 	{
 		const char* name;
 		desc* next;
+		bool skip_trace; // locks: too many events in a load trace, ~2 ms of time in all
+		std::atomic<unsigned> traced{ 0 }; // events put in the trace, capped per scope below
 		std::atomic<unsigned long long> main_total{ 0 }, main_self{ 0 }, other_total{ 0 };
 		std::atomic<unsigned> main_calls{ 0 }, other_calls{ 0 };
 
@@ -52,6 +54,12 @@ namespace xr_prof
 	// A capture of one long stretch (a level load with its precache frames): totals instead of averages per frame,
 	// ended by stop_capture() or after three minutes
 	void start_total_capture(const char* what);
+	// stat_load_trace: the next total capture also writes every scope, with its thread, into a Chrome trace
+	// (chrome://tracing or Perfetto: thread lanes, gaps, what runs while what waits)
+	void trace_arm();
+	// appdata\nextray_trace_load: the same as stat_load_trace, without the console, for every load until the file
+	// is removed
+	bool trace_marker();
 	void stop_capture();
 	bool total_capture_active();
 }

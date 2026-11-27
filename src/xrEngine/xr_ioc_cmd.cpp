@@ -113,6 +113,20 @@ public:
 		Msg("* [CPU passes] the next load will be measured");
 	}
 };
+
+// stat_load_trace: the same load, every scope with its thread, as a Chrome trace (chrome://tracing, Perfetto)
+class CCC_LoadTrace : public IConsole_Command
+{
+public:
+	CCC_LoadTrace(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		g_stat_next_load = true;
+		xr_prof::trace_arm();
+		Msg("* [CPU passes] the next load will be traced to logs\\load_trace.json");
+	}
+};
 #endif
 
 // The full memory report (stat_memory) at the end of every load: walking the heap and every shared string took
@@ -1060,6 +1074,8 @@ void CCC_Register()
 #if XRCORE_PROFILER == PROFILER_NONE
 	CMD1(CCC_CpuPassStats, "stat_cpu_passes");
 	CMD1(CCC_NextLoadStats, "stat_next_load");
+	CMD1(CCC_LoadTrace, "stat_load_trace");
+	Msg("* [CPU passes] stat_cpu_passes, stat_next_load, stat_load_trace");
 #endif
 	CMD4(CCC_Integer, "stat_memory_on_load", &ps_stat_memory_on_load, 0, 1);
 	extern int g_hang_watchdog;

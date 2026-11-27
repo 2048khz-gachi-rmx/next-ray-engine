@@ -1737,7 +1737,10 @@ void CApplication::LoadBegin()
 		phase_timer.Start();
 		load_stage = 0;
 #if XRCORE_PROFILER == PROFILER_NONE
-		if (g_stat_next_load)
+		const bool trace = xr_prof::trace_marker();
+		if (trace)
+			xr_prof::trace_arm();
+		if (g_stat_next_load || trace)
 		{
 			g_stat_next_load = false;
 			xr_prof::start_total_capture("load to the end of the precache frames");

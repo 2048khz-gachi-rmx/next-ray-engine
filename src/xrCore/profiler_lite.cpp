@@ -2,6 +2,7 @@
 #include "profiler_lite.h"
 #include <algorithm>
 #include <intrin.h>
+#include <io.h>
 
 namespace xr_prof
 {
@@ -23,6 +24,128 @@ namespace xr_prof
 		u32 s_frames = 0;
 		bool s_totals = false; // start_total_capture: totals, not averages per frame
 		xr_string s_what;
+
+		// Chrome trace: one complete event per closed scope, one buffer per thread, merged when the capture ends
+		struct trace_ev
+		{
+			const char* name;
+			u64 ts, dur;
+			u32 tid;
+		};
+
+		struct trace_buf
+		{
+			xr_vector<trace_ev> v;
+			trace_buf* next;
+		};
+
+		std::atomic<trace_buf*> s_trace_bufs{ nullptr };
+		thread_local trace_buf* t_trace_buf = nullptr;
+		std::atomic<bool> s_trace_armed{ false };
+		std::atomic<bool> s_trace_on{ false };
+		std::atomic<u64> s_trace_count{ 0 };
+		std::atomic<u64> s_trace_dropped{ 0 };
+		const u64 TRACE_MAX_EVENTS = 1500000; // a load at ~10 fps fits; a runaway capture does not fill the disk
+		const unsigned TRACE_MAX_PER_SCOPE = 15000; // a per-object getter called 900k times would
+
+		IC void trace_push(desc& d, u64 ts, u64 dur)
+		{
+			if (!s_trace_on.load(std::memory_order_relaxed) || d.skip_trace)
+				return;
+			if (d.traced.fetch_add(1, std::memory_order_relaxed) >= TRACE_MAX_PER_SCOPE)
+			{
+				s_trace_dropped.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			if (s_trace_count.fetch_add(1, std::memory_order_relaxed) >= TRACE_MAX_EVENTS)
+			{
+				s_trace_dropped.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			if (!t_trace_buf)
+			{
+				t_trace_buf = new trace_buf();
+				t_trace_buf->next = s_trace_bufs.load(std::memory_order_relaxed);
+				while (!s_trace_bufs.compare_exchange_weak(t_trace_buf->next, t_trace_buf, std::memory_order_release,
+					std::memory_order_relaxed))
+				{
+				}
+			}
+			t_trace_buf->v.push_back(trace_ev{ d.name, ts, dur, GetCurrentThreadId() });
+		}
+
+		IC void trace_json_string(FILE* f, const char* s)
+		{
+			fputc('"', f);
+			for (; *s; ++s)
+			{
+				const unsigned char c = (unsigned char)*s;
+				if (c == '"' || c == '\\')
+					fputc('\\', f), fputc(c, f);
+				else if (c < 0x20)
+					fprintf(f, "\\u%04x", c);
+				else
+					fputc(c, f);
+			}
+			fputc('"', f);
+		}
+
+		void trace_begin()
+		{
+			for (trace_buf* b = s_trace_bufs.load(); b; b = b->next)
+				b->v.clear();
+			for (desc* d = s_head.load(); d; d = d->next)
+				d->traced = 0;
+			s_trace_count = 0;
+			s_trace_dropped = 0;
+			s_trace_on = true;
+		}
+
+		void trace_write()
+		{
+			if (!FS.path_exist("$logs$"))
+				return;
+			static int s_index = 0;
+			string_path name;
+			xr_sprintf(name, "load_trace_%d.json", ++s_index);
+			string_path fn;
+			FS.update_path(fn, "$logs$", name);
+			FILE* f = fopen(fn, "wb");
+			if (!f)
+			{
+				Msg("! [CPU passes] trace: cannot write %s", fn);
+				return;
+			}
+
+			fputs("{\"displayTimeUnit\":\"ms\",\"traceEvents\":[\n", f);
+			fputs("{\"ph\":\"M\",\"name\":\"process_name\",\"pid\":1,\"args\":{\"name\":", f);
+			trace_json_string(f, Core.ApplicationName);
+			fputs("}}", f);
+
+			const double us = 1000000.0 / double(CPU::clk_per_second);
+			u64 count = 0;
+			for (trace_buf* b = s_trace_bufs.load(); b; b = b->next)
+			{
+				for (const trace_ev& e : b->v)
+				{
+					fputs(",\n{\"name\":", f);
+					trace_json_string(f, e.name);
+					fprintf(f, ",\"ph\":\"X\",\"ts\":%.1f,\"dur\":%.1f,\"pid\":1,\"tid\":%u}", double(e.ts) * us,
+						double(e.dur) * us, e.tid);
+					count++;
+				}
+			}
+			fputs("\n]}\n", f);
+			const long size = ftell(f);
+			fclose(f);
+
+			Msg("* [CPU passes] trace: %s, %llu events, %.1f MB%s", fn, count, double(size) / 1048576.0,
+				count >= TRACE_MAX_EVENTS ? ", the event cap was hit (the timeline stops there)" : "");
+			if (const u64 dropped = s_trace_dropped.load())
+				Msg("* [CPU passes] trace: %llu repeated scopes left out (over %u of the same name)", dropped,
+					TRACE_MAX_PER_SCOPE);
+			xrLogger::FlushLog();
+		}
 
 		struct sum
 		{
@@ -112,6 +235,8 @@ namespace xr_prof
 
 	desc::desc(const char* function, const char* event_name) : name(event_name && *event_name ? event_name : function)
 	{
+		// A load makes ~1.3 M of these and they hold ~2 ms of it: they would fill the trace and hide everything else
+		skip_trace = (name[0] == 'x' && 0 == strncmp(name, "xrSRWLock::", 11));
 		next = s_head.load();
 		while (!s_head.compare_exchange_weak(next, this))
 		{
@@ -139,6 +264,7 @@ namespace xr_prof
 	void scope::end()
 	{
 		const u64 dt = ticks() - t0;
+		trace_push(*d, t0, dt);
 		t_current = parent;
 		if (parent)
 			parent->child += dt;
@@ -169,6 +295,8 @@ namespace xr_prof
 			{
 				g_active = false;
 				report(now - s_start);
+				if (s_trace_on.exchange(false))
+					trace_write();
 				s_totals = false;
 			}
 			return;
@@ -188,7 +316,16 @@ namespace xr_prof
 	void start_total_capture(const char* what)
 	{
 		if (g_active)
+		{
+			if (s_trace_armed)
+				Msg("! [CPU passes] trace: not started, a capture is already running");
 			return;
+		}
+		if (s_trace_armed.exchange(false))
+		{
+			Msg("* [CPU passes] tracing %s to logs\\load_trace.json", what);
+			trace_begin();
+		}
 		reset();
 		s_what = what;
 		s_totals = true;
@@ -205,7 +342,23 @@ namespace xr_prof
 			return;
 		g_active = false;
 		report(ticks() - s_start);
+		if (s_trace_on.exchange(false))
+			trace_write();
 		s_totals = false;
+	}
+
+	void trace_arm()
+	{
+		s_trace_armed = true;
+	}
+
+	bool trace_marker()
+	{
+		if (!FS.path_exist("$app_data_root$"))
+			return false;
+		string_path fn;
+		FS.update_path(fn, "$app_data_root$", "nextray_trace_load");
+		return _access(fn, 0) == 0;
 	}
 
 	bool total_capture_active()

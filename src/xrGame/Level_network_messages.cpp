@@ -316,7 +316,10 @@ void CLevel::ClientReceive()
 				// stat_next_load: from here, so unloading the old level is measured too
 				{
 					extern bool g_stat_next_load;
-					if (g_stat_next_load)
+					const bool trace = xr_prof::trace_marker();
+					if (trace)
+						xr_prof::trace_arm();
+					if (g_stat_next_load || trace)
 					{
 						g_stat_next_load = false;
 						xr_prof::start_total_capture("level change to the end of the precache frames");
