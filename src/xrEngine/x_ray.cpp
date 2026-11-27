@@ -1656,6 +1656,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eDisconnect)
 	{
+		PROF_EVENT("CApplication::OnEvent: eDisconnect");
 		ls_header[0] = '\0';
 		ls_tip_number[0] = '\0';
 		ls_tip[0] = '\0';
@@ -1663,18 +1664,28 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 		if (g_pGameLevel)
 		{
 			Console->Hide();
-			g_pGameLevel->net_Stop();
-			DEL_INSTANCE(g_pGameLevel);
+			{
+				PROF_EVENT("eDisconnect: level net_Stop");
+				g_pGameLevel->net_Stop();
+			}
+			{
+				PROF_EVENT("eDisconnect: DEL_INSTANCE level");
+				DEL_INSTANCE(g_pGameLevel);
+			}
 			Console->Show();
 
 			if ((FALSE == Engine.Event.Peek("KERNEL:quit")) && (FALSE == Engine.Event.Peek("KERNEL:start")))
 			{
+				PROF_EVENT("eDisconnect: main menu");
 				Console->Execute("main_menu off");
 				Console->Execute("main_menu on");
 			}
 		}
 		R_ASSERT(0 != g_pGamePersistent);
-		g_pGamePersistent->Disconnect();
+		{
+			PROF_EVENT("eDisconnect: persistent Disconnect");
+			g_pGamePersistent->Disconnect();
+		}
 	}
 	else if (E == eConsole)
 	{

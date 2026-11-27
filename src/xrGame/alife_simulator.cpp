@@ -31,10 +31,22 @@ void restart_all()
 	if (Core.ParamsData.test(ECoreParams::keep_lua))
 		return;
 
-	destroy_lua_wpn_params();
-	MainMenu()->DestroyInternal(true);
-	xr_delete(g_object_factory);
-	ai().script_engine().init();
+	{
+		PROF_EVENT("restart_all: destroy lua wpn params");
+		destroy_lua_wpn_params();
+	}
+	{
+		PROF_EVENT("restart_all: main menu");
+		MainMenu()->DestroyInternal(true);
+	}
+	{
+		PROF_EVENT("restart_all: object factory");
+		xr_delete(g_object_factory);
+	}
+	{
+		PROF_EVENT("restart_all: script engine init");
+		ai().script_engine().init();
+	}
 
 #ifdef DEBUG
 	ai().moving_objects().clear	();
@@ -51,7 +63,10 @@ CALifeSimulator::CALifeSimulator(xrServer* server, shared_str* command_line) :
 
 	ai().set_alife(this);
 
-	setup_command_line(command_line);
+	{
+		PROF_EVENT("A-Life: setup_command_line");
+		setup_command_line(command_line);
+	}
 
 	typedef IGame_Persistent::params params;
 	params& p = g_pGamePersistent->m_game_params;
@@ -74,8 +89,12 @@ CALifeSimulator::CALifeSimulator(xrServer* server, shared_str* command_line) :
 	LPCSTR start_game_callback = pSettings->r_string(alife_section, "start_game_callback");
 	::luabind::functor<void> functor;
 	R_ASSERT2(ai().script_engine().functor(start_game_callback,functor), "failed to get start game callback");
-	functor();
+	{
+		PROF_EVENT("A-Life: start_game_callback (Lua)");
+		functor();
+	}
 
+	PROF_EVENT("A-Life: load()");
 	load(p.m_game_or_spawn, !xr_strcmp(p.m_new_or_load, "load") ? false : true, !xr_strcmp(p.m_new_or_load, "new"));
 }
 

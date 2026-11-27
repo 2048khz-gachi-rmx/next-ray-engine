@@ -51,12 +51,33 @@ void IGame_ObjectPool::clear()
 
 CObject* IGame_ObjectPool::create(LPCSTR name)
 {
-	CLASS_ID CLS = pSettings->r_clsid(name, "class");
-	CObject* O = (CObject*)NEW_INSTANCE(CLS);
+	CLASS_ID CLS;
+	{
+		PROF_EVENT("pool: r_clsid");
+		CLS = pSettings->r_clsid(name, "class");
+	}
+	CObject* O;
+	{
+		PROF_EVENT("pool: NEW_INSTANCE");
+		O = (CObject*)NEW_INSTANCE(CLS);
+	}
 
     if (O)
     {
         O->cNameSect_set(name);
+        PROF_EVENT("pool: Load");
+        // per-class rows "pool: Load <class>" - which object classes cost the most to construct
+        static xr_unordered_flat_map<CLASS_ID, xr_prof::desc*> by_class;
+        xr_prof::desc*& d = by_class[CLS];
+        if (!d)
+        {
+            string16 cls;
+            CLSID2TEXT(CLS, cls);
+            string64 nm;
+            xr_sprintf(nm, "pool: Load %s", _Trim(cls));
+            d = xr_new<xr_prof::desc>("", xr_strdup(nm));
+        }
+        xr_prof::scope class_scope(*d);
         O->Load(name);
     }
 	
