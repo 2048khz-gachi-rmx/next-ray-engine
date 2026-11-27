@@ -1,0 +1,19 @@
+<Project>
+  <!-- Fast iteration build for neXt-Ray: no /GL and no link-time code generation.
+       With LTCG, one exe link takes ~75-150 s of the ~80-210 s of an incremental build; without it, seconds.
+       Objects go to a "fast" subfolder of the normal IntDir, so this never invalidates the release build's objects.
+       Build with:
+         msbuild engine-vs2022.sln /p:Configuration=DX11-AVX /p:ForceImportBeforeCppTargets=<this file> /m
+       Delete <repo>/_build/intermediate/<config>/<project>/fast when done, and rebuild normally for release numbers. -->
+  <PropertyGroup>
+    <IntDir>$(IntDir)fast\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+    </ClCompile>
+    <Link>
+      <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>
