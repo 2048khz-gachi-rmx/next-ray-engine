@@ -1101,12 +1101,21 @@ void CLevel::OnFrame()
 	PROF_EVENT("CLevel::OnFrame()");
 
 	if (psLua_ParallelGC && psLua_ParallelGC_Paced && Device.LuaGC)
+	{
+		PROF_EVENT("OnFrame: lua gc finalize step");
 		lua_gc_finalize_step();
+	}
 
-	CALifeUpdateManager::catch_up();
+	{
+		PROF_EVENT("OnFrame: alife catch up");
+		CALifeUpdateManager::catch_up();
+	}
 
     // demonized: update wallmarks before rendering
-    ::Render->update_Wallmarks();
+    {
+        PROF_EVENT("OnFrame: wallmarks");
+        ::Render->update_Wallmarks();
+    }
 
 #ifdef DEBUG_MEMORY_MANAGER
     debug_memory_guard __guard__;
@@ -1115,14 +1124,20 @@ void CLevel::OnFrame()
     DBG_RenderUpdate();
 #endif
 	Fvector temp_vector;
-	m_feel_deny.feel_touch_update(temp_vector, 0.f);
+	{
+		PROF_EVENT("OnFrame: feel touch");
+		m_feel_deny.feel_touch_update(temp_vector, 0.f);
+	}
 	if (GameID() != eGameIDSingle)
 		psDeviceFlags.set(rsDisableObjectsAsCrows, true);
 	else
 		psDeviceFlags.set(rsDisableObjectsAsCrows, false);
 	// commit events from bullet manager from prev-frame
 	Device.Statistic->TEST0.Begin();
-	BulletManager().CommitEvents();
+	{
+		PROF_EVENT("OnFrame: bullet events");
+		BulletManager().CommitEvents();
+	}
 	Device.Statistic->TEST0.End();
 	// Client receive
 	if (net_isDisconnected())
@@ -1132,7 +1147,10 @@ void CLevel::OnFrame()
 #ifdef DEBUG
             Msg("--- I'm disconnected, so clear all objects...");
 #endif
-			ClearAllObjects();
+			{
+				PROF_EVENT("OnFrame: clear all objects");
+				ClearAllObjects();
+			}
 		}
 		Engine.Event.Defer("kernel:disconnect");
 		return;
@@ -1140,7 +1158,10 @@ void CLevel::OnFrame()
 	else
 	{
 		Device.Statistic->netClient1.Begin();
-		ClientReceive();
+		{
+			PROF_EVENT("OnFrame: client receive");
+			ClientReceive();
+		}
 		Device.Statistic->netClient1.End();
 	}
 	
@@ -1154,6 +1175,7 @@ void CLevel::OnFrame()
 		}
 		if (!queueEmpty)
 		{
+			PROF_EVENT("OnFrame: spawn events");
 			SortSpawnEventsQueue();
 			ProcessSpawnEvents();
 		}
@@ -1161,20 +1183,32 @@ void CLevel::OnFrame()
 #endif
 
 	if (m_bNeed_CrPr)
+	{
+		PROF_EVENT("OnFrame: net correction");
 		make_NetCorrectionPrediction();
+	}
 	if (!g_dedicated_server)
 	{
 		if (g_mt_config.test(mtMap))
 			Device.seqParallel.push_back(xr_make_delegate(m_map_manager, &CMapManager::Update));
 		else
+		{
+			PROF_EVENT("OnFrame: map");
 			MapManager().Update();
+		}
 
         if (!mt_TaskManager && Device.dwPrecacheFrame == 0)
+        {
+            PROF_EVENT("OnFrame: tasks");
             GameTaskManager().UpdateTasks();
+        }
 	}
 
 	// Inherited update
-	inherited::OnFrame();
+	{
+		PROF_EVENT("OnFrame: inherited");
+		inherited::OnFrame();
+	}
 	// Draw client/server stats
 	if (!g_dedicated_server && psDeviceFlags.test(rsStatistic))
 	{
