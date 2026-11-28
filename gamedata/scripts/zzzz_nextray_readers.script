@@ -1,0 +1,156 @@
+-- neXt-Ray: the ini readers, on the engine's own calls.
+--
+-- _g_patches replaces _g.script's r_string_ex / r_bool_ex / r_float_ex / r_line_ex with closures that first check a
+-- cache (env.ini_cache) which by construction never holds anything: _g.script writes a key back only if that key is
+-- already in the cache, the one table it ever creates is an empty one for the system ini, and nothing else in GAMMA
+-- writes to it. So every read pays three type() checks and a cache lookup to fall through to the same call.
+--
+-- This installs the readers itself, after _g_patches' (both run in on_game_start, ours later because the scripts are
+-- collected in name order). Two implementations, same results:
+--
+--   default            ini:r_value_ex(section, line, "")   one crossing, section and line existence included
+--   nextray_readers_plain   ini:line_exist(s, k); ini:r_string(s, k)   the engine's own calls, two crossings
+--
+-- appdata\nextray_readers_plain selects the second, nextray_readers_off leaves _g_patches' readers alone.
+-- run_string nextray_readers_bench() times every variant on the live ini.
+
+local VERSION = "0.1"
+local log_prefix = "* [neXt-Ray readers] "
+
+local function msg(fmt, ...)
+	log(log_prefix .. string.format(fmt, ...))
+end
+
+local function marker(name)
+	local h = io.open(getFS():update_path("$app_data_root$", name), "r")
+	if h then
+		h:close()
+		return true
+	end
+	return false
+end
+
+-- _g.script's semantics: def when the section or the line is missing, def when the value is empty, typ 0 casts to a
+-- boolean the way GAMMA does ("true" or "1"), typ 1 to a number.
+local function finish(value, def, typ)
+	if value == nil then
+		return def
+	end
+	if typ == 0 then
+		return value == "true" or value == "1" or false
+	elseif typ == 1 then
+		value = tonumber(value)
+	end
+	return value == nil and def or value
+end
+
+-- one crossing: r_value_ex answers 0 for a missing section or line, 1 for an empty value, 2 and the value otherwise
+local function reader_value(typ)
+	return function(ini, s, k, def)
+		if not (s and k) then
+			return def
+		end
+		local status, value = ini:r_value_ex(s, k, "")
+		if status == 0 then
+			return def
+		end
+		if status == 1 then
+			return finish(nil, def, typ)
+		end
+		return finish(value, def, typ)
+	end
+end
+
+-- two crossings: the engine's own line_exist and r_string, as _g.script's non-memoized fallback does it
+local function reader_plain(typ)
+	return function(ini, s, k, def)
+		if not (s and k) then
+			return def
+		end
+		if not ini:line_exist(s, k) then
+			return def
+		end
+		return finish(ini:r_string(s, k), def, typ)
+	end
+end
+
+local function reader_line_value(ini, s, k)
+	return ini:r_line(s, k, "", "")
+end
+
+local function reader_line_plain(ini, s, k)
+	if not (s and k) or not ini:section_exist(s) then
+		return nil
+	end
+	return ini:r_line(s, k, "", "")
+end
+
+local forked_readers -- what _g_patches installed, kept for the benchmark
+
+local function install(value_reader, line_reader)
+	ini_file.r_string_ex = value_reader(nil)
+	ini_file.r_bool_ex = value_reader(0)
+	ini_file.r_float_ex = value_reader(1)
+	ini_file.r_line_ex = line_reader
+end
+
+function on_game_start()
+	if not (ini_file and type(ini_file.r_string_ex) == "function") then
+		msg("no ini readers to replace")
+		return
+	end
+	if marker("nextray_readers_off") then
+		msg("off (appdata\\nextray_readers_off)")
+		return
+	end
+
+	forked_readers = {
+		string = ini_file.r_string_ex,
+		bool = ini_file.r_bool_ex,
+		float = ini_file.r_float_ex,
+		line = ini_file.r_line_ex,
+	}
+
+	local plain = marker("nextray_readers_plain")
+	if plain then
+		install(reader_plain, reader_line_plain)
+	else
+		install(reader_value, reader_line_value)
+	end
+
+	msg("%s: readers on the %s path", VERSION, plain and "line_exist + r_string" or "r_value_ex")
+end
+
+-- run_string nextray_readers_bench(): every variant on a real section/line pair, ns a read
+_G.nextray_readers_bench = function()
+	local ini = pSettings or system_ini()
+	local section, line = "wpn_ak74", "cost"
+	if not ini:line_exist(section, line) then
+		msg("bench: [%s] %s is not there", section, line)
+		return
+	end
+
+	local function time(label, f, count)
+		local started = os.clock()
+		for i = 1, count do
+			f()
+		end
+		local seconds = os.clock() - started
+		msg("bench %-22s %7.1f ns/read", label, seconds * 1e9 / count)
+	end
+
+	local count = 200000
+	local bench_value, bench_plain = reader_value(nil), reader_plain(nil)
+	if forked_readers then
+		time("_g_patches (before)", function() return forked_readers.string(ini, section, line, "x") end, count)
+	end
+	time("r_value_ex", function() return bench_value(ini, section, line, "x") end, count)
+	time("line_exist + r_string", function() return bench_plain(ini, section, line, "x") end, count)
+	time("installed", function() return ini_file.r_string_ex(ini, section, line, "x") end, count)
+
+	local started = os.clock()
+	for i = 1, count do
+		ini:r_value_ex(section, line, "")
+	end
+	msg("bench %-22s %7.1f ns/read", "r_value_ex alone", (os.clock() - started) * 1e9 / count)
+end
