@@ -400,37 +400,39 @@ end
 -- a fresh userdata every time; that is what a "for i = 1, 65534 do alife_object(i)" scan spends its time in (13 ms a
 -- scan, 39 000 objects); GAMMA's registry answers it from an entry it already has. What the registry does not have goes
 -- to the original, so alife_object's nil and 65535 handling stays the engine's and _g_patches'.
--- It is installed once the world is loaded (the registry is empty before that, and the engine's object calls must not
--- be made from on_game_start: that crashed) and before the first actor update, which is when the scans run.
-local ao_done, ao_on = false, false
+-- It is installed while the scripts load, so that the scans in the load's first frames reach it (installing it at
+-- on_game_start was too late: the first update's scans had already run). The registry is empty until the save's objects
+-- register, so it answers only what it has and every other id goes to the original exactly as before.
+local ao_reg, ao_orig, ao_wrapped = nil, nil, false
+if type(server_objects_registry) == "table" and type(_G.alife_object) == "function" then
+	ao_reg, ao_orig = server_objects_registry, _G.alife_object
+	_G.alife_object = function(id)
+		local o = ao_reg[id]
+		if o ~= nil then return o end
+		return ao_orig(id)
+	end
+	ao_wrapped = true
+end
 
-local function ao_try()
-	if ao_done then return end
-	local reg = server_objects_registry
-	local orig = _G.alife_object
-	if type(reg) ~= "table" or type(orig) ~= "function" then return end
-	-- Nothing registered yet: the save is still loading, the registry could not answer a scan. (Ids 1..64 are
-	-- often all free in a saved game, so ask for any entry at all, not for a low id.)
-	if next(reg) == nil then return end
-	-- An id has an entry exactly when the engine has an object for it (two of these userdata cannot be compared, so
-	-- the engine's own existence check answers for its side)
-	if type(alife_object_exists_native) == "function" then
-		local exists = alife_object_exists_native
-		for i = 1, 400 do
-			local id = i * 13
-			if (reg[id] ~= nil) ~= (exists(id) == true) then
-				ao_done = true
-				msg("server_objects_registry[%d] disagrees with the engine, kept", id)
-				return
-			end
+local ao_checked = false
+
+-- Verified once, after the world is loaded: an id has an entry exactly when the engine has an object for it (two of
+-- these userdata cannot be compared, so the engine's own existence check answers for its side). Disagreement puts the
+-- original back.
+local function ao_verify()
+	if ao_checked or not ao_wrapped or next(ao_reg) == nil or type(alife_object_exists_native) ~= "function" then return end
+	ao_checked = true
+	local exists = alife_object_exists_native
+	for i = 1, 400 do
+		local id = i * 13
+		if (ao_reg[id] ~= nil) ~= (exists(id) == true) then
+			_G.alife_object = ao_orig
+			ao_wrapped = false
+			msg("server_objects_registry[%d] disagrees with the engine, alife_object kept", id)
+			return
 		end
 	end
-	ao_done, ao_on = true, true
-	_G.alife_object = function(id)
-		local o = reg[id]
-		if o ~= nil then return o end
-		return orig(id)
-	end
+	msg("alife_object answers from the registry")
 end
 
 local da_on, surge_on, tdss_on, sim_on, guards_on = false, false, false, false, false
@@ -438,7 +440,7 @@ local reported = false
 local reported_after = 0
 
 local function actor_on_update()
-	if not ao_done then ao_try() end
+	ao_verify()
 	if tdss_on and tdss_loading and tdss_deadline and time_global() > tdss_deadline then tdss_flush() end
 	if da_on then da_update() end
 	if surge_on then surge_update() end
@@ -452,7 +454,7 @@ local function actor_on_update()
 		end
 		msg("Dynamic Anomalies dispatcher %s (%d anomalies), emission cover cache %s, 3DSS normalization after loads %s, simulation index %s, guards' enemy checks %s, alife_object from the registry %s",
 			da_on and da_known and "on" or "off", da_count, surge_on and "spread over frames" or "off", tdss_on and "on" or "off",
-			sim_on and "on" or "off", guards_on and "on" or "off", ao_on and "on" or "off")
+			sim_on and "on" or "off", guards_on and "on" or "off", ao_wrapped and "on" or "off")
 	end
 end
 
@@ -473,12 +475,10 @@ function on_game_start()
 	local ao_off = io.open(f:update_path("$app_data_root$", "nextray_ao_off"), "r")
 	if ao_off then
 		ao_off:close()
-		ao_done = true
+		if ao_wrapped then _G.alife_object = ao_orig end
+		ao_wrapped = false
+		ao_checked = true
 		msg("alife_object from the registry off (appdata\\nextray_ao_off)")
-	else
-		-- The scans this patch answers run during the load's first frames; the end of the load is the last moment
-		-- before them
-		RegisterScriptCallback("on_loading_screen_key_prompt", ao_try)
 	end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("actor_on_first_update", function()
