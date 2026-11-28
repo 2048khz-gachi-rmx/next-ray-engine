@@ -29,6 +29,7 @@
 --    and for each member a second pass over the guards of its smart (~10% of the NPCs' updates on the Deck). Only a
 --    member that is the checking NPC or the checked enemy can change the result: the same loops, with those lookups
 --    only for that member.
+-- 6. alife_object(id) (a 1..65534 id scan): GAMMA's own server registry answers it instead of a luabind call per id.
 
 local log_prefix = "* [neXt-Ray perf] "
 
@@ -391,6 +392,36 @@ end
 
 ---------------------------------------------------------------------------------------------------------------------
 
+---------------------------------------------------------------------------------------------------------------------
+-- 6. An id scan goes through GAMMA's own registry instead of a luabind call per id
+
+-- callbacks_gameobject keeps server_objects_registry[id] for every registered server object and clears the entry when
+-- the object goes. alife_object(id) (in _g.script) is a Lua wrapper around alife():object(id), a luabind call that
+-- wraps the object in a fresh userdata every time; that is what a "for i = 1, 65534 do alife_object(i)" scan spends
+-- its time in (13 ms a scan, 39 000 objects). The registry holds the same objects: the ones it has are answered from
+-- it, anything else goes to the original, so its nil and 65535 checks stay the engine's.
+local ao_on = false
+
+local function ao_patch()
+	local reg = server_objects_registry
+	local orig = alife_object
+	if type(reg) ~= "table" or type(orig) ~= "function" then return false end
+	-- Only if the registry answers exactly what alife_object answers, over a sample of live and empty ids
+	for i = 1, 200 do
+		local id = i * 7
+		if reg[id] ~= orig(id) then
+			msg("server_objects_registry[%d] is not what alife_object(%d) returns, kept", id, id)
+			return false
+		end
+	end
+	_G.alife_object = function(id)
+		local o = reg[id]
+		if o ~= nil then return o end
+		return orig(id)
+	end
+	return true
+end
+
 local da_on, surge_on, tdss_on, sim_on, guards_on = false, false, false, false, false
 local reported = false
 local reported_after = 0
@@ -407,9 +438,9 @@ local function actor_on_update()
 		if tdss_others > 0 then
 			msg("3DSS: %d normalizations of other characters' weapons left out", tdss_others)
 		end
-		msg("Dynamic Anomalies dispatcher %s (%d anomalies), emission cover cache %s, 3DSS normalization after loads %s, simulation index %s, guards' enemy checks %s",
+		msg("Dynamic Anomalies dispatcher %s (%d anomalies), emission cover cache %s, 3DSS normalization after loads %s, simulation index %s, guards' enemy checks %s, alife_object from the registry %s",
 			da_on and da_known and "on" or "off", da_count, surge_on and "spread over frames" or "off", tdss_on and "on" or "off",
-			sim_on and "on" or "off", guards_on and "on" or "off")
+			sim_on and "on" or "off", guards_on and "on" or "off", ao_on and "on" or "off")
 	end
 end
 
@@ -426,6 +457,7 @@ function on_game_start()
 	tdss_on = tdss_patch()
 	sim_on = sim_patch()
 	guards_on = guards_patch()
+	ao_on = ao_patch()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("actor_on_first_update", function()
 		reported_after = time_global() + 5000
