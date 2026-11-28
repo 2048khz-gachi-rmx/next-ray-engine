@@ -396,30 +396,44 @@ end
 -- 6. An id scan goes through GAMMA's own registry instead of a luabind call per id
 
 -- callbacks_gameobject keeps server_objects_registry[id] for every registered server object and clears the entry when
--- the object goes. alife_object(id) (in _g.script) is a Lua wrapper around alife():object(id), a luabind call that
--- wraps the object in a fresh userdata every time; that is what a "for i = 1, 65534 do alife_object(i)" scan spends
--- its time in (13 ms a scan, 39 000 objects). The registry holds the same objects: the ones it has are answered from
--- it, anything else goes to the original, so its nil and 65535 checks stay the engine's.
-local ao_on = false
+-- the object goes. alife_object(id) is a Lua wrapper around alife():object(id), a luabind call that wraps the object in
+-- a fresh userdata every time; that is what a "for i = 1, 65534 do alife_object(i)" scan spends its time in (13 ms a
+-- scan, 39 000 objects); GAMMA's registry answers it from an entry it already has. What the registry does not have goes
+-- to the original, so alife_object's nil and 65535 handling stays the engine's and _g_patches'.
+-- It is installed once the world is loaded (the registry is empty before that, and the engine's object calls must not
+-- be made from on_game_start: that crashed) and before the first actor update, which is when the scans run.
+local ao_done, ao_on = false, false
 
-local function ao_patch()
+local function ao_try()
+	if ao_done then return end
 	local reg = server_objects_registry
-	local orig = alife_object
-	if type(reg) ~= "table" or type(orig) ~= "function" then return false end
-	-- Only if the registry answers exactly what alife_object answers, over a sample of live and empty ids
-	for i = 1, 200 do
-		local id = i * 7
-		if reg[id] ~= orig(id) then
-			msg("server_objects_registry[%d] is not what alife_object(%d) returns, kept", id, id)
-			return false
+	local orig = _G.alife_object
+	if type(reg) ~= "table" or type(orig) ~= "function" then return end
+	-- Nothing registered yet: the save is still loading, the registry could not answer a scan
+	local live = 0
+	for i = 1, 64 do
+		if reg[i] ~= nil then live = live + 1 end
+	end
+	if live == 0 then return end
+	-- An id has an entry exactly when the engine has an object for it (two of these userdata cannot be compared, so
+	-- the engine's own existence check answers for its side)
+	if type(alife_object_exists_native) == "function" then
+		local exists = alife_object_exists_native
+		for i = 1, 400 do
+			local id = i * 13
+			if (reg[id] ~= nil) ~= (exists(id) == true) then
+				ao_done = true
+				msg("server_objects_registry[%d] disagrees with the engine, kept", id)
+				return
+			end
 		end
 	end
+	ao_done, ao_on = true, true
 	_G.alife_object = function(id)
 		local o = reg[id]
 		if o ~= nil then return o end
 		return orig(id)
 	end
-	return true
 end
 
 local da_on, surge_on, tdss_on, sim_on, guards_on = false, false, false, false, false
@@ -427,6 +441,7 @@ local reported = false
 local reported_after = 0
 
 local function actor_on_update()
+	if not ao_done then ao_try() end
 	if tdss_on and tdss_loading and tdss_deadline and time_global() > tdss_deadline then tdss_flush() end
 	if da_on then da_update() end
 	if surge_on then surge_update() end
@@ -457,7 +472,8 @@ function on_game_start()
 	tdss_on = tdss_patch()
 	sim_on = sim_patch()
 	guards_on = guards_patch()
-	ao_on = ao_patch()
+	-- The scans this patch answers run during the load's first frames; the end of the load is the last moment before them
+	RegisterScriptCallback("on_loading_screen_key_prompt", ao_try)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("actor_on_first_update", function()
 		reported_after = time_global() + 5000
