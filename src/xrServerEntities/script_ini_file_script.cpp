@@ -46,6 +46,88 @@ void section_for_each(CScriptIniFile* self, ::luabind::functor<bool> functor)
 			return;
 	}
 }
+
+// Walking an ini from Lua used to cost one luabind call per section (section_for_each invokes the functor for every
+// section) and one per line (line_count + r_line). Scripts walk whole sections at level start (aol_anim_transitions
+// reads every line of every *_hud section of system.ltx), so that is ~10^5 boundary crossings per load. These two
+// build the tables from the live CInifile on every call: nothing is cached, so nothing can go stale.
+//	ini:section_names(out)			out[1..n] = section names, returns n
+//	ini:lines(section, prefix, out)		out[1..2n] = name, value pairs whose name starts with prefix ("" or nil =
+//						all lines), returns n
+int ini_section_names(CScriptIniFile* self, ::luabind::object out)
+{
+	CInifile::Root& sections = self->sections();
+
+	int n = 0;
+	for (CInifile::Root::const_iterator i = sections.begin(), e = sections.end(); i != e; ++i)
+		out[++n] = (*i).Name.c_str();
+	return n;
+}
+
+// neXt-Ray: the FFI views. Everything above pays one luabind call and two string interns per value, which is
+// ~80 ns; these hand over an array of records instead (name/value pointers plus their lengths) and the script
+// reads it with ffi.cast, so it spends time only on the values it keeps. No filtering and no caching: the array
+// is rebuilt on every call, and the caller decides what it wants. See gamedata/scripts/nextray_ini.script for
+// the ffi.cdef that mirrors the two structs.
+u64 CScriptIniFile::sections_view()
+{
+	CInifile::Root& sections = this->sections();
+
+	m_ffi_sections.resize(sections.size());
+	for (size_t i = 0, n = sections.size(); i < n; ++i)
+	{
+		nextray_ini_sect& r = m_ffi_sections[i];
+		r.name = sections[i].Name.c_str();
+		r.len = sections[i].Name.size();
+	}
+	return u64(reinterpret_cast<uintptr_t>(m_ffi_sections.data()));
+}
+
+u64 CScriptIniFile::lines_view(LPCSTR S)
+{
+	if (!S || !section_exist(S))
+	{
+		m_ffi_lines.clear();
+		return 0;
+	}
+
+	CInifile::Sect& section = r_section(S);
+	m_ffi_lines.resize(section.Data.size());
+	for (size_t i = 0, n = section.Data.size(); i < n; ++i)
+	{
+		const CInifile::Item& item = section.Data[i];
+		nextray_ini_line& r = m_ffi_lines[i];
+
+		// an empty line's value is a null shared_str, and the script sees "" through r_line as well
+		LPCSTR value = item.second.c_str();
+
+		r.name = item.first.c_str();
+		r.value = value ? value : "";
+		r.name_len = item.first.size();
+		r.value_len = value ? item.second.size() : 0;
+	}
+	return u64(reinterpret_cast<uintptr_t>(m_ffi_lines.data()));
+}
+
+int ini_lines(CScriptIniFile* self, LPCSTR section, LPCSTR prefix, ::luabind::object out)
+{
+	if (!section || !self->section_exist(section))
+		return 0;
+
+	CInifile::Sect& sect = self->r_section(section);
+	const size_t prefix_len = prefix ? xr_strlen(prefix) : 0;
+
+	int n = 0;
+	for (CInifile::Items::const_iterator i = sect.Data.begin(), e = sect.Data.end(); i != e; ++i)
+	{
+		if (prefix_len && strncmp(*(*i).first, prefix, prefix_len) != 0)
+			continue;
+		out[n * 2 + 1] = (*i).first.c_str();
+		out[n * 2 + 2] = (*i).second.c_str();
+		++n;
+	}
+	return n;
+}
 #endif
 //Alundaio: END
 
@@ -226,6 +308,11 @@ void CScriptIniFile::script_register(lua_State* L)
 		.def("set_override_names", &CScriptIniFile::set_override_names)
 		.def("section_count", &CScriptIniFile::section_count)
 		.def("section_for_each", &::section_for_each)
+		.def("section_names", &ini_section_names)
+		.def("lines", &ini_lines)
+		// neXt-Ray: the FFI views, see sections_view() / lines_view() in script_ini_file.h
+		.def("sections_view", &CScriptIniFile::sections_view)
+		.def("lines_view", &CScriptIniFile::lines_view)
 		.def("set_readonly", &CScriptIniFile::set_readonly)
 #endif
 		//Alundaio: END

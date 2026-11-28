@@ -15,6 +15,22 @@
 
 
 
+// neXt-Ray: the FFI views of an ini (see sections_view / lines_view). The layout is mirrored by the ffi.cdef in
+// gamedata/scripts/nextray_ini.script, so keep the order: the pointers first, then the lengths, and no padding.
+struct nextray_ini_sect
+{
+	LPCSTR name;
+	u32 len;
+};
+
+struct nextray_ini_line
+{
+	LPCSTR name;
+	LPCSTR value;
+	u32 name_len;
+	u32 value_len;
+};
+
 class CScriptIniFile : public CInifile
 {
 protected:
@@ -66,8 +82,21 @@ public:
 
 	// demonized: DLTX
 	::luabind::object DLTX_scriptGetSection(LPCSTR sec);
+
+	// neXt-Ray: every section, and the lines of one section, as an array of records a script reads with ffi.cast:
+	// one call instead of one luabind call and two string interns per value. Returns the address of the array (0
+	// when there is nothing to describe); the count is section_count() / line_count(section). The address stays
+	// valid until the same function is called again on this ini, and the strings stay valid while the ini is not
+	// written to. Nothing is filtered here: what a script keeps is its own decision.
+	u64 sections_view();
+	u64 lines_view(LPCSTR S);
 #endif
 
+private:
+	xr_vector<nextray_ini_sect> m_ffi_sections;
+	xr_vector<nextray_ini_line> m_ffi_lines;
+
+public:
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };
 
