@@ -5,14 +5,11 @@
 -- already in the cache, the one table it ever creates is an empty one for the system ini, and nothing else in GAMMA
 -- writes to it. So every read pays three type() checks and a cache lookup to fall through to the same call.
 --
--- This installs the readers itself, after _g_patches' (both run in on_game_start, ours later because the scripts are
--- collected in name order). Two implementations, same results:
+-- This installs the same call without the guard, after _g_patches' readers (both run in on_game_start, ours later
+-- because the scripts are collected in name order). Nothing else changes: same engine call, same result.
 --
---   default            ini:r_value_ex(section, line, "")   one crossing, section and line existence included
---   nextray_readers_plain   ini:line_exist(s, k); ini:r_string(s, k)   the engine's own calls, two crossings
---
--- appdata\nextray_readers_plain selects the second, nextray_readers_off leaves _g_patches' readers alone.
--- run_string nextray_readers_bench() times every variant on the live ini.
+-- appdata\nextray_readers_off leaves _g_patches' readers alone; run_string nextray_readers_bench() times both
+-- against the live ini, so whether the guard cost anything is a measurement rather than an assumption.
 
 local VERSION = "0.1"
 local log_prefix = "* [neXt-Ray readers] "
@@ -61,27 +58,7 @@ local function reader_value(typ)
 	end
 end
 
--- two crossings: the engine's own line_exist and r_string, as _g.script's non-memoized fallback does it
-local function reader_plain(typ)
-	return function(ini, s, k, def)
-		if not (s and k) then
-			return def
-		end
-		if not ini:line_exist(s, k) then
-			return def
-		end
-		return finish(ini:r_string(s, k), def, typ)
-	end
-end
-
 local function reader_line_value(ini, s, k)
-	return ini:r_line(s, k, "", "")
-end
-
-local function reader_line_plain(ini, s, k)
-	if not (s and k) or not ini:section_exist(s) then
-		return nil
-	end
 	return ini:r_line(s, k, "", "")
 end
 
@@ -111,14 +88,9 @@ function on_game_start()
 		line = ini_file.r_line_ex,
 	}
 
-	local plain = marker("nextray_readers_plain")
-	if plain then
-		install(reader_plain, reader_line_plain)
-	else
-		install(reader_value, reader_line_value)
-	end
+	install(reader_value, reader_line_value)
 
-	msg("%s: readers on the %s path", VERSION, plain and "line_exist + r_string" or "r_value_ex")
+	msg("%s: readers straight to r_value_ex, no guard", VERSION)
 end
 
 -- run_string nextray_readers_bench(): every variant on a real section/line pair, ns a read
@@ -131,26 +103,29 @@ _G.nextray_readers_bench = function()
 	end
 
 	local function time(label, f, count)
-		local started = os.clock()
+		-- the engine's timer reports microseconds; os.clock() is a millisecond at best and made these numbers noise
+		local timer = profile_timer()
+		timer:start()
 		for i = 1, count do
 			f()
 		end
-		local seconds = os.clock() - started
-		msg("bench %-22s %7.1f ns/read", label, seconds * 1e9 / count)
+		timer:stop()
+		msg("bench %-22s %7.1f ns/read", label, timer:time() * 1000 / count)
 	end
 
-	local count = 200000
-	local bench_value, bench_plain = reader_value(nil), reader_plain(nil)
+	local count = 1000000
+	local bench_value = reader_value(nil)
 	if forked_readers then
 		time("_g_patches (before)", function() return forked_readers.string(ini, section, line, "x") end, count)
 	end
-	time("r_value_ex", function() return bench_value(ini, section, line, "x") end, count)
-	time("line_exist + r_string", function() return bench_plain(ini, section, line, "x") end, count)
+	time("without the guard", function() return bench_value(ini, section, line, "x") end, count)
 	time("installed", function() return ini_file.r_string_ex(ini, section, line, "x") end, count)
 
-	local started = os.clock()
+	local timer = profile_timer()
+	timer:start()
 	for i = 1, count do
 		ini:r_value_ex(section, line, "")
 	end
-	msg("bench %-22s %7.1f ns/read", "r_value_ex alone", (os.clock() - started) * 1e9 / count)
+	timer:stop()
+	msg("bench %-22s %7.1f ns/read", "r_value_ex alone", timer:time() * 1000 / count)
 end
