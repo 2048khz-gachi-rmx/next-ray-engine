@@ -176,7 +176,9 @@ void CLevel::net_Stop()
     Device.LuaGC.clear();
     Device.LuaGCDebug.clear();
 
-	if (!g_dedicated_server)
+	// A level change destroys the whole Lua state right after this (MakeReconnect queues KERNEL:start): the full
+	// collection here would only free what lua_close is about to free anyway
+	if (!g_dedicated_server && !Engine.Event.Peek("KERNEL:start"))
 	{
 		PROF_EVENT("net_Stop: Lua garbage collection");
 		ai().script_engine().collect_all_garbage();

@@ -1217,6 +1217,27 @@ u32 CHW::selectGPU ()
     } else return D3DCREATE_SOFTWARE_VERTEXPROCESSING;
 }
 */
+// The rate the display is set to right now, as the OS (Windows display settings) has it: a rate of 0 when it cannot
+// be read, the caller then falls back to the monitor's highest
+static u32 current_display_rate(IDXGIOutput* output)
+{
+	if (!output)
+		return 0;
+
+	DXGI_OUTPUT_DESC out;
+	ZeroMemory(&out, sizeof(out));
+	if (FAILED(output->GetDesc(&out)) || !out.DeviceName[0])
+		return 0;
+
+	DEVMODEW dm;
+	ZeroMemory(&dm, sizeof(dm));
+	dm.dmSize = sizeof(dm);
+	if (!EnumDisplaySettingsW(out.DeviceName, ENUM_CURRENT_SETTINGS, &dm))
+		return 0;
+
+	return dm.dmDisplayFrequency >= 2 ? dm.dmDisplayFrequency : 0;
+}
+
 DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
 {
     DXGI_RATIONAL res;
@@ -1247,6 +1268,14 @@ DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
     modes.resize(num);
     m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());
 
+	// The display's own rate: exclusive fullscreen at any other rate makes Windows switch the display mode, and every
+	// alt-tab switches it back and forth. Ask for the rate the desktop already runs at, or the highest one below it
+	const u32 desktop = current_display_rate(m_pOutput);
+
+	float best_score = -1e30f;
+	float best_freq = 0.f;
+	DXGI_RATIONAL best = res;
+
 	for (u32 i = 0; i < num; ++i)
 	{
         DXGI_MODE_DESC& desc = modes[i];
@@ -1256,14 +1285,32 @@ DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
 			)
 		{
             VERIFY(desc.RefreshRate.Denominator);
-			float TempFreq = float(desc.RefreshRate.Numerator) / float(desc.RefreshRate.Denominator);
-			if (TempFreq > CurrentFreq)
+			const float freq = float(desc.RefreshRate.Numerator) / float(desc.RefreshRate.Denominator);
+
+			float score;
+			if (!desktop)
+				score = freq; // nothing to follow: the highest, as before
+			else if (freq <= float(desktop) + 1.f)
+				score = freq; // at or just under the desktop's rate: the highest such wins
+			else
+				score = -1e6f + freq; // nothing at or below it: the lowest above
+
+			if (score > best_score)
 			{
-                CurrentFreq = TempFreq;
-				res = desc.RefreshRate;
-            }
+				best_score = score;
+				best_freq = freq;
+				best = desc.RefreshRate;
+			}
         }
     }
+
+	if (best_freq > 0.f)
+	{
+		res = best;
+		CurrentFreq = best_freq;
+		Msg("* display: desktop rate %u Hz, fullscreen rate %u Hz (%u/%u)", desktop, u32(CurrentFreq + 0.5f),
+		    best.Numerator, best.Denominator);
+	}
 
     refresh_rate = 1.f / CurrentFreq;
 

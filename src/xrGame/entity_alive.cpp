@@ -82,6 +82,7 @@ CEntityAlive::~CEntityAlive()
 
 void CEntityAlive::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CEntityAlive");
 	CEntity::Load(section);
 	conditions().LoadCondition(section);
 	conditions().LoadImmunities(pSettings->r_string(section, "immunities_sect"), pSettings);
@@ -101,6 +102,7 @@ void CEntityAlive::Load(LPCSTR section)
 
 void CEntityAlive::LoadBloodyWallmarks(LPCSTR section)
 {
+	PROF_EVENT("Load CActor wallmarks");
 	VERIFY(0==m_pBloodMarksVector);
 	VERIFY(0==m_pBloodDropsVector);
 	m_pBloodMarksVector = xr_new<FactoryPtr<IWallMarkArray>>();
@@ -159,6 +161,7 @@ void CEntityAlive::UnloadBloodyWallmarks()
 
 void CEntityAlive::LoadFireParticles(LPCSTR section)
 {
+	PROF_EVENT("Load CActor particles");
 	m_pFireParticlesVector = xr_new<STR_VECTOR>();
 
 	string256 tmp;

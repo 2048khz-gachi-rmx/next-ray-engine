@@ -4,6 +4,7 @@
 #include "../xrEngine/xr_ioc_cmd.h"
 #include "../xrEngine/xrSheduler.h"
 #include "../xrCore/crash_report.h"
+#include "../xrCore/profiler_lite.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include <luabind/detail/object_rep.hpp>
@@ -20,8 +21,9 @@ namespace lua_sampler
 		const u32 kRing = 4096;
 		const u32 kNative = 40;			  // C++ frames kept per sample
 		const u32 kStackCopy = 64 * 1024; // of the sampled thread's stack, unwound after it runs again
-		const float kLongMs[kinds] = {30.f, 15.f, 20.f, 20.f}; // a long update
-		LPCSTR const kTitles[kinds] = {"A-Life updates", "NPC updates", "The actor's updates", "Scheduled objects' updates"};
+		const float kLongMs[kinds] = {30.f, 15.f, 20.f, 20.f, 20.f}; // a long update
+		LPCSTR const kTitles[kinds] = {"A-Life updates", "NPC updates", "The actor's updates", "Scheduled objects' updates",
+		                              "Level load"};
 
 		double qpc_ms(u64 d) { return double(d) * 1000.0 / double(CPU::qpc_freq); }
 
@@ -294,10 +296,10 @@ namespace lua_sampler
 			}
 			FS.w_close(w);
 			Msg("* [Lua sampler] A-Life %u updates (%u long), NPCs %u (%u long), the actor %u (%u long), scheduled objects %u (%u "
-			    "long), written to %s", s_regions[alife].all.updates, s_regions[alife].long_ones.updates,
-			    s_regions[npc].all.updates, s_regions[npc].long_ones.updates, s_regions[actor].all.updates,
-			    s_regions[actor].long_ones.updates, s_regions[scheduled].all.updates, s_regions[scheduled].long_ones.updates,
-			    path);
+			    "long), level load %u (%u long), written to %s", s_regions[alife].all.updates,
+			    s_regions[alife].long_ones.updates, s_regions[npc].all.updates, s_regions[npc].long_ones.updates,
+			    s_regions[actor].all.updates, s_regions[actor].long_ones.updates, s_regions[scheduled].all.updates,
+			    s_regions[scheduled].long_ones.updates, s_regions[load].all.updates, s_regions[load].long_ones.updates, path);
 		}
 
 		// One sample of the region's update, if one runs
@@ -346,7 +348,6 @@ namespace lua_sampler
 
 		void run()
 		{
-			lua_State* L = ai().script_engine().lua();
 			xr_vector<sample> pending[kinds];
 			for (auto& p : pending)
 				p.reserve(4096);
@@ -364,6 +365,8 @@ namespace lua_sampler
 					continue;
 				}
 				Sleep(1);
+				// A reconnect rebuilds the state: never sample a dead one
+				lua_State* L = ai().script_engine().lua();
 				for (int k = 0; k < kinds; ++k)
 				{
 					take(k, L, pending[k], s);
@@ -393,6 +396,22 @@ namespace lua_sampler
 				s_thread.join();
 		}
 
+		void begin_sampling(float seconds)
+		{
+			for (region& r : s_regions)
+			{
+				r.all = group();
+				r.long_ones = group();
+			}
+			if (!s_wake)
+				s_wake = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+			s_stop = false;
+			s_end_qpc = CPU::QPC() + u64(double(seconds) * double(CPU::qpc_freq));
+			s_active = true;
+			s_thread = std::thread(run);
+			Msg("* [Lua sampler] %.0f s", seconds);
+		}
+
 		class CCC_LuaSample : public IConsole_Command
 		{
 		public:
@@ -409,18 +428,7 @@ namespace lua_sampler
 					Msg("! [Lua sampler] no level");
 					return;
 				}
-				for (region& r : s_regions)
-				{
-					r.all = group();
-					r.long_ones = group();
-				}
-				if (!s_wake)
-					s_wake = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-				s_stop = false;
-				s_end_qpc = CPU::QPC() + u64(double(seconds) * double(CPU::qpc_freq));
-				s_active = true;
-				s_thread = std::thread(run);
-				Msg("* [Lua sampler] %.0f s", seconds);
+				begin_sampling(seconds);
 			}
 			virtual void Info(TInfo& I) { xr_strcpy(I, "seconds to sample A-Life's, NPCs', the actor's and scheduled objects' updates for, a report to logs (0 ends it)"); }
 		};
@@ -428,7 +436,9 @@ namespace lua_sampler
 
 	void shutdown()
 	{
-		if (s_thread.joinable())
+		// A level change destroys this level mid-sampling; the sampler re-reads the state (a reconnect rebuilds it)
+		// and a load capture is exactly what it is there for, so it keeps going until its own time is up
+		if (s_thread.joinable() && !xr_prof::g_active.load(std::memory_order_relaxed))
 			stop();
 	}
 
@@ -492,6 +502,11 @@ namespace lua_sampler
 
 	void update_begin(kind k)
 	{
+		// A running capture (stat_next_load) means the load is under the microscope: then the sampler comes up with it,
+		// otherwise it stays off and costs a flag check
+		if (k == load && !s_active.load(std::memory_order_relaxed) && !s_thread.joinable() &&
+			xr_prof::g_active.load(std::memory_order_relaxed))
+			begin_sampling(60.f);
 		if (!s_active.load(std::memory_order_relaxed))
 			return;
 		region& r = s_regions[k];

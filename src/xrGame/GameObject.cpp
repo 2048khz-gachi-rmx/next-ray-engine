@@ -86,6 +86,7 @@ void CGameObject::init()
 
 void CGameObject::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CGameObject");
 	inherited::Load(section);
 	SpatialComponent->spatial.type &= ~STYPE_REACTTOSOUND;
 }

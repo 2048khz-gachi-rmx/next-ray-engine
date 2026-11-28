@@ -50,6 +50,7 @@ CArtefact::~CArtefact()
 
 void CArtefact::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CArtefact");
 	inherited::Load(section);
 
 

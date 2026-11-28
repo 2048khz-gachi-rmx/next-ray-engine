@@ -8,6 +8,7 @@
 
 #include "pch_script.h"
 #include "alife_simulator.h"
+#include "lua_sampler.h"
 #include "xrServer_Objects_ALife.h"
 #include "ai_space.h"
 #include "../xrEngine/IGame_Persistent.h"
@@ -85,6 +86,10 @@ CALifeSimulator::CALifeSimulator(xrServer* server, shared_str* command_line) :
 	xr_strcat(temp, "/");
 	xr_strcat(temp, p.m_alife);
 	*command_line = temp;
+
+	// stat_lua_sample: the load is where the mods' Lua costs sit (every script's on_game_start, the actor's first
+	// update); the sampler walks the Lua stack, so the report names the script function without any VM hook
+	lua_sampler::scoped_update sampled_load(lua_sampler::load, p.m_game_or_spawn);
 
 	LPCSTR start_game_callback = pSettings->r_string(alife_section, "start_game_callback");
 	::luabind::functor<void> functor;

@@ -114,6 +114,62 @@ public:
 	}
 };
 
+// script_dump: copy a file the VFS can resolve (a loose file or one packed inside a .db0/db1 archive)
+// to $app_data_root$/dumped/<name>, so packed scripts can be read, optimised and overridden by a mod
+class CCC_DumpVFS : public IConsole_Command
+{
+public:
+	CCC_DumpVFS(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		string_path src;
+		xr_strcpy(src, sizeof(src), args);
+		char* s = src;
+		while (*s == ' ' || *s == '\t') ++s;
+		if (s != src)
+			memmove(src, s, xr_strlen(s) + 1);
+		for (size_t i = xr_strlen(src); i && (src[i - 1] == ' ' || src[i - 1] == '\t' || src[i - 1] == '\r' || src[i - 1] == '\n'); --i)
+			src[i - 1] = 0;
+		for (char* p = src; *p; ++p)
+			if (*p == '/') *p = '\\';
+		if (!src[0])
+		{
+			Msg("! usage: script_dump <vfs path, e.g. gamedata\\scripts\\foo.script>");
+			return;
+		}
+
+		IReader* F = FS.r_open(src);
+		if (!F)
+		{
+			Msg("! script_dump: not found in the VFS: %s", src);
+			return;
+		}
+
+		string_path out_dir, out;
+		xr_strcpy(out_dir, sizeof(out_dir), FS.get_path("$app_data_root$")->m_Path);
+		xr_strcat(out_dir, sizeof(out_dir), "dumped");
+		CreateDirectory(out_dir, NULL);
+
+		LPCSTR base = src;
+		for (LPCSTR p = src; *p; ++p)
+			if (*p == '\\' || *p == '/') base = p + 1;
+
+		strconcat(sizeof(out), out, out_dir, "\\", base);
+		IWriter* W = FS.w_open(out);
+		if (!W)
+		{
+			Msg("! script_dump: cannot write %s", out);
+			FS.r_close(F);
+			return;
+		}
+		W->w(F->pointer(), F->length());
+		FS.w_close(W);
+		Msg("* script_dump: %s (%u bytes, from %s) -> %s", base, u32(F->length()), src, out);
+		FS.r_close(F);
+	}
+};
+
 // stat_load_trace: the same load, every scope with its thread, as a Chrome trace (chrome://tracing, Perfetto)
 class CCC_LoadTrace : public IConsole_Command
 {
@@ -1075,6 +1131,7 @@ void CCC_Register()
 	CMD1(CCC_CpuPassStats, "stat_cpu_passes");
 	CMD1(CCC_NextLoadStats, "stat_next_load");
 	CMD1(CCC_LoadTrace, "stat_load_trace");
+	CMD1(CCC_DumpVFS, "script_dump");
 	Msg("* [CPU passes] stat_cpu_passes, stat_next_load, stat_load_trace");
 #endif
 	CMD4(CCC_Integer, "stat_memory_on_load", &ps_stat_memory_on_load, 0, 1);

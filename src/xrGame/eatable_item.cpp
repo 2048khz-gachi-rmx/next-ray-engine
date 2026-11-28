@@ -43,6 +43,7 @@ DLL_Pure* CEatableItem::_construct()
 
 void CEatableItem::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CEatableItem");
 	inherited::Load(section);
 
 	m_iRemainingUses = m_iMaxUses = READ_IF_EXISTS(pSettings, r_u8, section, "max_uses", 1);

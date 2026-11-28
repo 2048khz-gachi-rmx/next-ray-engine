@@ -573,6 +573,7 @@ void CWeapon::ForceUpdateFireParticles()
 
 void CWeapon::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CWeapon");
 	inherited::Load(section);
 	CShootingObject::Load(section);
 
@@ -928,6 +929,7 @@ void CWeapon::set_mShellPoint(Fvector &fire_point) {
 
 void CWeapon::LoadFireParams(LPCSTR section)
 {
+	PROF_EVENT("Load CWeapon fire params");
 	cam_recoil.Dispersion = deg2rad(pSettings->r_float(section, "cam_dispersion"));
 	cam_recoil.DispersionInc = 0.0f;
 

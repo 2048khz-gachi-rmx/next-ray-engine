@@ -100,6 +100,7 @@ bool CWeaponMagazined::WeaponSoundExist(LPCSTR section, LPCSTR sound_name)
 
 void CWeaponMagazined::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CWeaponMagazined");
 	inherited::Load(section);
 
 	// Sounds

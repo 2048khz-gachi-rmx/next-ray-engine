@@ -73,6 +73,7 @@ CInventoryOwner::~CInventoryOwner()
 
 void CInventoryOwner::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CInventoryOwner");
 	if (pSettings->line_exist(section, "inv_max_weight"))
 		m_inventory->SetMaxWeight(pSettings->r_float(section, "inv_max_weight"));
 

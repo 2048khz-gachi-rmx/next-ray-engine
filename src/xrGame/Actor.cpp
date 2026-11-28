@@ -357,6 +357,7 @@ void set_box_y_offset(LPCSTR section, CPHMovementControl& mc, u32 box_num, float
 
 void CActor::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CActor");
 	inherited::Load(section);
 	material().Load(section);
 	CInventoryOwner::Load(section);
@@ -454,7 +455,9 @@ void CActor::Load(LPCSTR section)
 
 	if (!g_dedicated_server)
 	{
-		LPCSTR hit_snd_sect = pSettings->r_string(section, "hit_sounds");
+		{
+		PROF_EVENT("Load CActor sounds");
+	LPCSTR hit_snd_sect = pSettings->r_string(section, "hit_sounds");
 		for (int hit_type = 0; hit_type < (int)ALife::eHitTypeMax; ++hit_type)
 		{
 			LPCSTR hit_name = ALife::g_cafHitType2String((ALife::EHitType)hit_type);
@@ -491,6 +494,8 @@ void CActor::Load(LPCSTR section)
 	//    cam_Set(eacLookAt);
 	//else
 	//-Alundaio
+	}
+
 	cam_Set(eacFirstEye);
 
 	// sheduler

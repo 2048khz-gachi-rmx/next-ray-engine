@@ -93,6 +93,7 @@ CInventoryItem::~CInventoryItem()
 
 void CInventoryItem::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CInventoryItem");
 	CHitImmunity::LoadImmunities(pSettings->r_string(section, "immunities_sect"), pSettings);
 
 	if (cast_game_object())

@@ -60,6 +60,7 @@ void CShootingObject::reinit()
 
 void CShootingObject::Load(LPCSTR section)
 {
+	PROF_EVENT("Load CShootingObject");
 	if (pSettings->line_exist(section, "light_disabled"))
 	{
 		m_bLightShotEnabled = !pSettings->r_bool(section, "light_disabled");

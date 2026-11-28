@@ -15,6 +15,7 @@ namespace lua_sampler
 		npc,   // CAI_Stalker::shedule_Update, on the main thread
 		actor, // CActor::shedule_Update (the actor binder's update: actor_on_update scripts), on the main thread
 		scheduled, // every scheduled object's update (CSheduler::ProcessStep: smart terrains, NPCs, items...), by name
+		load,      // a level change's Lua: start_game_callback (every script's on_game_start) and the A-Life load, by name
 		kinds
 	};
 
