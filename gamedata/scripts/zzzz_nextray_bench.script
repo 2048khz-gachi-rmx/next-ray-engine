@@ -6,7 +6,7 @@
 -- Why: the first update after a load costs ~0.96 s in Lua, and ~78 GAMMA scripts scan ids 1..65534 through
 -- alife_object(). If a faster lookup path exists, every one of those scans gets cheaper without touching a mod.
 
-local VERSION = "0.3"
+local VERSION = "0.5"
 
 local log_prefix = "* [nextray bench] "
 
@@ -123,3 +123,122 @@ function nextray_bench_patch()
 end
 
 msg("version %s loaded; run_string nextray_bench()", VERSION)
+
+-- ini FFI views (aaaa_nextray_ini.script + the sections_view / lines_view natives). Checks the layout against the
+-- engine's own accessors first -- if a name or a value disagrees, the ffi.cdef and the C++ structs drifted apart --
+-- then times the aol-shaped walk three ways: through the records, through the native bulk walk, and the original.
+function nextray_bench_ini_ffi()
+	local nri = nextray_ini
+	local ini = ini_file("system.ltx")
+	if not nri or type(ini.sections_view) ~= "function" or type(ini.lines_view) ~= "function" then
+		msg("ini ffi: not available (library %s, natives %s)", tostring(nri ~= nil), tostring(type(ini.sections_view)))
+		return
+	end
+
+	local timer = profile_timer()
+
+	timer:start()
+	local sections, count = nri.sections(ini)
+	timer:stop()
+	local ms_sections = timer:time() / 1000
+	if not sections then
+		msg("ini ffi: sections_view returned nothing")
+		return
+	end
+
+	local declared = ini:section_count()
+	msg("ini ffi: %d sections of %d declared, sections_view %.2f ms", count, declared, ms_sections)
+
+	local bad = 0
+	for _, i in ipairs({ 0, math.floor(count / 2), count - 1 }) do
+		local name = nri.name(sections[i])
+		if not ini:section_exist(name) then
+			bad = bad + 1
+			msg("  section %d reads %q, which the engine does not have", i, name)
+		end
+	end
+
+	-- lines of a known-fat section: count, then five names and values against r_line
+	local section = "wpn_ak74"
+	if not ini:section_exist(section) then
+		section = nri.name(sections[count - 1])
+	end
+	timer:start()
+	local records, lines = nri.lines(ini, section)
+	timer:stop()
+	local ms_lines = timer:time() / 1000
+	local declared_lines = ini:line_count(section)
+	msg("ini ffi: [%s] %d lines of %d declared, lines_view %.3f ms", section, lines, declared_lines, ms_lines)
+
+	if records then
+		for i = 0, math.min(lines, 5) - 1 do
+			local n, v = nri.name(records[i]), nri.value(records[i])
+			local _, en, ev = ini:r_line_ex(section, i, "", "")
+			if en ~= n or ev ~= v then
+				bad = bad + 1
+				msg("  line %d reads %q = %q, the engine says %q = %q", i, n, v, tostring(en), tostring(ev))
+			end
+		end
+	end
+
+	msg("ini ffi: %s (%d disagreements)", bad == 0 and "layout matches" or "LAYOUT MISMATCH", bad)
+
+	-- the aol-shaped walk: every *_hud section, keep the ts_* lines. Three ways, same answer expected.
+	local function walk_ffi()
+		local secs, n = nri.sections(ini)
+		local kept = 0
+		for i = 0, n - 1 do
+			if nri.ends_with(secs[i], "_hud") then
+				local name = nri.name(secs[i])
+				local recs, m = nri.lines(ini, name)
+				if recs then
+					for j = 0, m - 1 do
+						if nri.starts(recs[j], "ts_") then kept = kept + 1 end
+					end
+				end
+			end
+		end
+		return kept
+	end
+
+	local function walk_bulk()
+		local names, buf = {}, {}
+		local n = ini:section_names(names)
+		local kept = 0
+		for i = 1, n do
+			if names[i]:match("_hud$") then
+				local m = ini:lines(names[i], "ts_", buf)
+				kept = kept + m
+			end
+		end
+		return kept
+	end
+
+	local function walk_original()
+		local kept = 0
+		ini:section_for_each(function(s)
+			if s:match("_hud$") then
+				local c = ini:line_count(s)
+				for i = 0, c - 1 do
+					local _, id = ini:r_line_ex(s, i, "", "")
+					if id and id:match("^ts_") then kept = kept + 1 end
+				end
+			end
+			return false
+		end)
+		return kept
+	end
+
+	local function timeit(label, f)
+		timer:start()
+		local kept = f()
+		timer:stop()
+		msg("ini walk %-9s %8.2f ms, %d ts_* lines kept", label, timer:time() / 1000, kept)
+		return kept
+	end
+
+	local a = timeit("ffi", walk_ffi)
+	local b = timeit("bulk", walk_bulk)
+	local c = timeit("original", walk_original)
+	msg("ini walk: %s (ffi %d, bulk %d, original %d)", (a == b and b == c) and "same answer every way" or "ANSWERS DIFFER", a, b, c)
+end
