@@ -207,8 +207,14 @@ void CAI_Space::patrol_path_storage(IReader& stream)
 
 	xr_delete(m_patrol_path_storage);
 	m_patrol_path_storage = xr_new<CPatrolPathStorage>();
-	m_patrol_path_storage->load(stream);
-	m_patrol_path_storage->load_from_config();
+	{
+		PROF_EVENT("patrol paths: spawn file");
+		m_patrol_path_storage->load(stream);
+	}
+	{
+		PROF_EVENT("patrol paths: configs");
+		m_patrol_path_storage->load_from_config();
+	}
 }
 
 void CAI_Space::set_alife(CALifeSimulator* alife_simulator)

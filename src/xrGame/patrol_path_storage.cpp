@@ -59,6 +59,7 @@ void CPatrolPathStorage::load(IReader& stream)
 	PATROL_REGISTRY::value_type pair;
 
 	chunk = stream.open_chunk(1);
+	Msg("* %u patrol paths in the spawn", size);
 	for (u32 i = 0; i < size; ++i)
 	{
 		IReader* chunk1;

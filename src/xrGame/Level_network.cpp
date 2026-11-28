@@ -83,25 +83,46 @@ void CLevel::remove_objects()
 		}
 	}
 
-	BulletManager().Clear();
-	ph_commander().clear();
-	ph_commander_scripts().clear();
+	{
+		PROF_EVENT("remove: bullets");
+		BulletManager().Clear();
+	}
+	{
+		PROF_EVENT("remove: physics commanders");
+		ph_commander().clear();
+		ph_commander_scripts().clear();
+	}
 
 	if (!g_dedicated_server)
+	{
+		PROF_EVENT("remove: space restrictions");
 		space_restriction_manager().clear();
+	}
 
 	psDeviceFlags.set(rsDisableObjectsAsCrows, b_stored);
 	g_b_ClearGameCaptions = true;
 
 	if (!g_dedicated_server)
+	{
+		PROF_EVENT("remove: lua collection");
 		ai().script_engine().collect_all_garbage();
+	}
 
-	stalker_animation_data_storage().clear();
+	{
+		PROF_EVENT("remove: animation data");
+		stalker_animation_data_storage().clear();
+	}
 
 	VERIFY(Render);
-	Render->models_Clear(FALSE);
+	{
+		PROF_EVENT("remove: models");
+		Render->models_Clear(FALSE);
+	}
 
-	Render->clear_static_wallmarks();
+	{
+		PROF_EVENT("remove: static wallmarks");
+		Render->clear_static_wallmarks();
+	}
 
 #ifdef DEBUG
 	if(!g_dedicated_server)
