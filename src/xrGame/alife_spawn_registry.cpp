@@ -106,13 +106,19 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 {
 	IReader* chunk;
 	chunk = file_stream.open_chunk(0);
-	m_header.load(*chunk);
+	{
+		PROF_EVENT("spawn: header");
+		m_header.load(*chunk);
+	}
 	chunk->close();
 	R_ASSERT2(!save_guid || (*save_guid == header().guid()) || ignore_save_incompatibility(),
 	          "Saved game doesn't correspond to the spawn : DELETE SAVED GAME!");
 
 	chunk = file_stream.open_chunk(1);
-	m_spawns.load(*chunk);
+	{
+		PROF_EVENT("spawn: spawn graph");
+		m_spawns.load(*chunk);
+	}
 	chunk->close();
 
 #if 0
@@ -134,12 +140,18 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 #endif
 
 	chunk = file_stream.open_chunk(2);
-	load_data(m_artefact_spawn_positions, *chunk);
+	{
+		PROF_EVENT("spawn: artefact positions");
+		load_data(m_artefact_spawn_positions, *chunk);
+	}
 	chunk->close();
 
 	chunk = file_stream.open_chunk(3);
 	R_ASSERT2(chunk, "Spawn version mismatch - REBUILD SPAWN!");
-	ai().patrol_path_storage(*chunk);
+	{
+		PROF_EVENT("spawn: patrol paths");
+		ai().patrol_path_storage(*chunk);
+	}
 	chunk->close();
 
 	VERIFY(!m_chunk);
@@ -147,15 +159,24 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 	R_ASSERT2(m_chunk, "Spawn version mismatch - REBUILD SPAWN!");
 
 	VERIFY(!m_game_graph);
-	m_game_graph = xr_new<CGameGraph>(*m_chunk);
-	ai().game_graph(m_game_graph);
+	{
+		PROF_EVENT("spawn: game graph");
+		m_game_graph = xr_new<CGameGraph>(*m_chunk);
+		ai().game_graph(m_game_graph);
+	}
 
 	R_ASSERT2((header().graph_guid() == ai().game_graph().header().guid()) || ignore_save_incompatibility(),
 	          "Spawn doesn't correspond to the graph : REBUILD SPAWN!");
 
-	build_story_spawns();
+	{
+		PROF_EVENT("spawn: story spawns");
+		build_story_spawns();
+	}
 
-	build_root_spawns();
+	{
+		PROF_EVENT("spawn: root spawns");
+		build_root_spawns();
+	}
 
 	Msg("* %d spawn points are successfully loaded", m_spawns.vertex_count());
 }

@@ -40,28 +40,38 @@ void CLevel::remove_objects()
 		if (OnServer())
 		{
 			R_ASSERT(Server);
+			PROF_EVENT("remove: server level spawns clear");
 			Server->SLS_Clear();
 		}
 
 		if (OnClient())
-			ClearAllObjects();
-
-		for (int i = 0; i < 20; ++i)
 		{
-			snd_Events.clear();
-			psNET_Flags.set(NETFLAG_MINIMIZEUPDATES,FALSE);
-			// ugly hack for checks that update is twice on frame
-			// we need it since we do updates for checking network messages
-			++(Device.dwFrame);
-			psDeviceFlags.set(rsDisableObjectsAsCrows,TRUE);
-			ClientReceive();
-			ProcessGameEvents();
-			Objects.Update(false);
-            Objects.ProcessDestroyQueue();
+			PROF_EVENT("remove: clear client objects");
+			ClearAllObjects();
+		}
+
+		{
+			PROF_EVENT("remove: drain loop");
+			for (int i = 0; i < 20; ++i)
+			{
+				snd_Events.clear();
+				psNET_Flags.set(NETFLAG_MINIMIZEUPDATES,FALSE);
+				// ugly hack for checks that update is twice on frame
+				// we need it since we do updates for checking network messages
+				++(Device.dwFrame);
+				psDeviceFlags.set(rsDisableObjectsAsCrows,TRUE);
+				ClientReceive();
+				ProcessGameEvents();
+				Objects.Update(false);
+				{
+					PROF_EVENT("remove: destroy queue");
+					Objects.ProcessDestroyQueue();
+				}
 #ifdef DEBUG
-			Msg						("Update objects list...");
+				Msg						("Update objects list...");
 #endif // #ifdef DEBUG
-			Objects.dump_all_objects();
+				Objects.dump_all_objects();
+			}
 		}
 
 		if (Objects.o_count() == 0)
@@ -167,9 +177,14 @@ void CLevel::net_Stop()
 
 	if (Server)
 	{
-		PROF_EVENT("net_Stop: server");
-		Server->Disconnect();
-		xr_delete(Server);
+		{
+			PROF_EVENT("net_Stop: server disconnect");
+			Server->Disconnect();
+		}
+		{
+			PROF_EVENT("net_Stop: server delete");
+			xr_delete(Server);
+		}
 	}
 
     Msg("Device.LuaGC clear");
