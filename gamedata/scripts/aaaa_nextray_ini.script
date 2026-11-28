@@ -84,14 +84,15 @@ local function bytes_of(text)
 	return out
 end
 -- does the record's name start with prefix, without making a string out of it
-local prefix_bytes = {}
+-- One prefix is remembered, not a table of them: LuaJIT keeps string keys in a weak table forever (strings are not
+-- collected objects in Lua 5.1), so a cache keyed by prefix would only ever grow. A hot loop uses one prefix, and
+-- comparing interned strings is a pointer compare.
+local last_prefix, last_bytes
 local function bytes_for(prefix)
-	local bytes = prefix_bytes[prefix]
-	if not bytes then
-		bytes = bytes_of(prefix)
-		prefix_bytes[prefix] = bytes
+	if prefix ~= last_prefix then
+		last_prefix, last_bytes = prefix, bytes_of(prefix)
 	end
-	return bytes
+	return last_bytes
 end
 
 function nri.starts(record, prefix)
