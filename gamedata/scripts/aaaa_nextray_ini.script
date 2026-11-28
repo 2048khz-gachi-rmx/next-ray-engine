@@ -19,7 +19,7 @@
 	for i = 0, n - 1 do
 		local s = secs[i]				-- { name, len }
 		if nri.ends_with(s, "_hud") then
-			local lines, m = nri.lines(ini, nri.name(s))
+			local lines, m = nri.lines(ini, nri.section_name(s))
 			for j = 0, m - 1 do
 				local l = lines[j]			-- { name, value, name_len, value_len }
 				if nri.starts(l, "ts_") then
@@ -67,9 +67,18 @@ function nri.lines(ini, section)
 	return ffi.cast(LINE, address), ini:line_count(section)
 end
 
--- the name and the value of a record as Lua strings; call them only for the records you keep
+-- A section record and a line record both keep a name, but at different offsets (the line record carries a value
+-- between them), and LuaJIT refuses to read a field a struct does not have. So the two are not interchangeable:
+-- section_name() takes a section, name()/value() take a line, and the prefix tests take the name and its length.
+
+-- the name of a section record
+function nri.section_name(section)
+	return ffi.string(section.name, section.len)
+end
+
+-- the name and the value of a line record; call them only for the records you keep
 function nri.name(record)
-	return ffi.string(record.name, record.name_len or record.len)
+	return ffi.string(record.name, record.name_len)
 end
 
 function nri.value(record)
@@ -83,7 +92,7 @@ local function bytes_of(text)
 	end
 	return out
 end
--- does the record's name start with prefix, without making a string out of it
+
 -- One prefix is remembered, not a table of them: LuaJIT keeps string keys in a weak table forever (strings are not
 -- collected objects in Lua 5.1), so a cache keyed by prefix would only ever grow. A hot loop uses one prefix, and
 -- comparing interned strings is a pointer compare.
@@ -95,14 +104,13 @@ local function bytes_for(prefix)
 	return last_bytes
 end
 
-function nri.starts(record, prefix)
-	local length = record.name_len or record.len
+-- does a name of this length start with prefix, without making a string out of it
+function nri.name_starts(name, length, prefix)
 	local want = #prefix
 	if length < want then
 		return false
 	end
 	local bytes = bytes_for(prefix)
-	local name = record.name
 	for i = 1, want do
 		if name[i - 1] ~= bytes[i] then
 			return false
@@ -111,15 +119,13 @@ function nri.starts(record, prefix)
 	return true
 end
 
--- does the record's name end with suffix, without making a string out of it
-function nri.ends_with(record, suffix)
-	local length = record.name_len or record.len
+-- does a name of this length end with suffix, without making a string out of it
+function nri.name_ends(name, length, suffix)
 	local want = #suffix
 	if length < want then
 		return false
 	end
 	local bytes = bytes_for(suffix)
-	local name = record.name
 	local offset = length - want
 	for i = 1, want do
 		if name[offset + i - 1] ~= bytes[i] then
@@ -127,6 +133,15 @@ function nri.ends_with(record, suffix)
 		end
 	end
 	return true
+end
+
+-- the two above, for a line record (ts_*) and for a section record (*_hud)
+function nri.starts(record, prefix)
+	return nri.name_starts(record.name, record.name_len, prefix)
+end
+
+function nri.ends_with(section, suffix)
+	return nri.name_ends(section.name, section.len, suffix)
 end
 
 -- convenience: fn(name, len) for every section, stops when fn returns true
@@ -137,7 +152,7 @@ function nri.each_section(ini, fn)
 	end
 	for i = 0, count - 1 do
 		local section = sections[i]
-		if fn(section.name, section.len) == true then
+		if fn(nri.section_name(section)) == true then
 			return
 		end
 	end
