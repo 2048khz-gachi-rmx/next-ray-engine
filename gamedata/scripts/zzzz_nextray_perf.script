@@ -37,6 +37,10 @@ local function msg(fmt, ...)
 	log(log_prefix .. string.format(fmt, ...))
 end
 
+-- Bump on every change. The log line this prints while the scripts load is how a run shows which version it runs and
+-- whether the patches took; query it any time with: run_string nextray_perf_version()
+local VERSION = "0.7"
+
 -- A function's bytecode without debug info, hashed (as _g_patches.script): the same for the same code
 local function fingerprint(f)
 	if type(f) ~= "function" then return "none" end
@@ -404,11 +408,15 @@ end
 -- on_game_start was too late: the first update's scans had already run). The registry is empty until the save's objects
 -- register, so it answers only what it has and every other id goes to the original exactly as before.
 local ao_reg, ao_orig, ao_wrapped = nil, nil, false
+local ao_hits = 0
 if type(server_objects_registry) == "table" and type(_G.alife_object) == "function" then
 	ao_reg, ao_orig = server_objects_registry, _G.alife_object
 	_G.alife_object = function(id)
 		local o = ao_reg[id]
-		if o ~= nil then return o end
+		if o ~= nil then
+			ao_hits = ao_hits + 1
+			return o
+		end
 		return ao_orig(id)
 	end
 	ao_wrapped = true
@@ -432,7 +440,7 @@ local function ao_verify()
 			return
 		end
 	end
-	msg("alife_object answers from the registry")
+	msg("alife_object answers from the registry", ao_hits)
 end
 
 local da_on, surge_on, tdss_on, sim_on, guards_on = false, false, false, false, false
@@ -452,9 +460,9 @@ local function actor_on_update()
 		if tdss_others > 0 then
 			msg("3DSS: %d normalizations of other characters' weapons left out", tdss_others)
 		end
-		msg("Dynamic Anomalies dispatcher %s (%d anomalies), emission cover cache %s, 3DSS normalization after loads %s, simulation index %s, guards' enemy checks %s, alife_object from the registry %s",
-			da_on and da_known and "on" or "off", da_count, surge_on and "spread over frames" or "off", tdss_on and "on" or "off",
-			sim_on and "on" or "off", guards_on and "on" or "off", ao_wrapped and "on" or "off")
+		msg("v%s: Dynamic Anomalies dispatcher %s (%d anomalies), emission cover cache %s, 3DSS normalization after loads %s, simulation index %s, guards' enemy checks %s, alife_object from the registry %s (%d answered)",
+			VERSION, da_on and da_known and "on" or "off", da_count, surge_on and "spread over frames" or "off", tdss_on and "on" or "off",
+			sim_on and "on" or "off", guards_on and "on" or "off", ao_wrapped and "on" or "off", ao_hits)
 	end
 end
 
@@ -515,4 +523,15 @@ function bench()
 	B("actor:iterate_belt", function() db.actor:iterate_belt(function() end) end)
 	local okS, S = pcall(require, "illish.lib.surge")
 	B("surge.buildCovers(true)", okS and S and function() S.buildCovers(true) end, 1)
+end
+
+-- Printed while the scripts load: which version this run runs, and whether the id-scan patch went in before the frames
+msg("script %s loaded, alife_object from the registry %s", VERSION, ao_wrapped and "on" or "off")
+
+-- run_string nextray_perf_version()
+_G.nextray_perf_version = function()
+	msg("script %s, alife_object from the registry %s (%d answered), Dynamic Anomalies %s, cover cache %s, 3DSS %s, simulation index %s, guards %s",
+		VERSION, ao_wrapped and "on" or "off", ao_hits,
+		da_on and da_known and "on" or "off", surge_on and "on" or "off", tdss_on and "on" or "off",
+		sim_on and "on" or "off", guards_on and "on" or "off")
 end
