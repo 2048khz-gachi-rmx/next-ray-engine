@@ -27,6 +27,19 @@
 #else
 // stat_cpu_passes (profiler_lite.h)
 #	include "profiler_lite.h"
+#if defined(NEXTRAY_GAMING)
+// A build for playing (tools/dev_build.sh -g): every scope compiles to nothing and no code path can start a
+// capture or write a trace, so a leftover appdata\nextray_trace_load cannot cost frames.
+#	define START_PROFILE(a) {
+#	define STOP_PROFILE		}
+#	define PROF_THREAD(Name)
+#	define PROF_START_CAPTURE()
+#	define PROF_STOP_CAPTURE()
+#	define PROF_SAVE_CAPTURE(Name)
+#	define PROF_FRAME(Name)
+#	define PROF_EVENT(...) {}
+#	define PROF_EVENT_DYNAMIC(...) {};
+#else
 #	define START_PROFILE(a) { PROF_LITE_EVENT(a)
 #	define STOP_PROFILE		}
 
@@ -37,4 +50,5 @@
 #	define PROF_FRAME(Name) ::xr_prof::frame()
 #	define PROF_EVENT(...) PROF_LITE_EVENT(__VA_ARGS__)
 #	define PROF_EVENT_DYNAMIC(...) {};
+#endif // NEXTRAY_GAMING
 #endif

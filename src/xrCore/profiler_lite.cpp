@@ -315,6 +315,10 @@ namespace xr_prof
 
 	void start_total_capture(const char* what)
 	{
+#if defined(NEXTRAY_GAMING)
+		Msg("~ this is a gaming build: profiling is compiled out");
+		return;
+#else
 		if (g_active)
 		{
 			if (s_trace_armed)
@@ -334,6 +338,7 @@ namespace xr_prof
 		s_frames = 0;
 		s_pending_seconds = 0.f;
 		g_active = true;
+#endif // NEXTRAY_GAMING
 	}
 
 	void stop_capture()
@@ -349,16 +354,24 @@ namespace xr_prof
 
 	void trace_arm()
 	{
+#if defined(NEXTRAY_GAMING)
+		Msg("~ this is a gaming build: profiling is compiled out");
+#else
 		s_trace_armed = true;
+#endif
 	}
 
 	bool trace_marker()
 	{
+#if defined(NEXTRAY_GAMING)
+		return false;
+#else
 		if (!FS.path_exist("$app_data_root$"))
 			return false;
 		string_path fn;
 		FS.update_path(fn, "$app_data_root$", "nextray_trace_load");
 		return _access(fn, 0) == 0;
+#endif
 	}
 
 	bool total_capture_active()
@@ -368,7 +381,11 @@ namespace xr_prof
 
 	void start_capture(float seconds)
 	{
+#if defined(NEXTRAY_GAMING)
+		Msg("~ this is a gaming build: profiling is compiled out");
+#else
 		Msg("* [CPU passes] measuring for %.0f s, keep the view still...", seconds);
 		s_pending_seconds = seconds;
+#endif
 	}
 }

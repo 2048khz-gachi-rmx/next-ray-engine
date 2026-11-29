@@ -1,0 +1,16 @@
+<Project>
+  <!-- A build for playing, not for measuring. NEXTRAY_GAMING compiles every PROF_EVENT / START_PROFILE scope out
+       (xrCore/profiler.h) and stubs the profiler's entry points (xrCore/profiler_lite.cpp), so no code path can
+       start a capture or write a load trace: a leftover appdata\nextray_trace_load costs nothing.
+       Otherwise this is the normal release configuration (WPO + LTCG), and the objects go to a "gaming"
+       subfolder so they never mix with the release or fast build's.
+       Build with: tools/dev_build.sh -g -->
+  <PropertyGroup>
+    <IntDir>$(IntDir)gaming\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);NEXTRAY_GAMING</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>
