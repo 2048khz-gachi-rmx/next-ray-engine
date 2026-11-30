@@ -54,9 +54,13 @@ private:
 	POOL Pool; // Unused / Inactive
 	BOOL bLogging;
 	BOOL bForceDiscard;
-	BOOL bAllowChildrenDuplicate;
 	xrCriticalSection deffered_del_lock;
 	xrSRWLock ModelsLock;
+	// Pool and Registry are touched from the prefetch thread too (spawn antifreeze warms models while the main
+	// thread spawns objects), and the deferred-delete list likewise: a CRITICAL_SECTION, so a nested Create from
+	// Instance_Load is fine. Never held while ModelsLock is taken, so the two order the same way in every thread.
+	xrCriticalSection PoolLock;
+	xrCriticalSection ModelsToDeleteLock;
 
 	void Destroy();
 public:
