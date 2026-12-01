@@ -69,44 +69,53 @@ int ini_section_names(CScriptIniFile* self, ::luabind::object out)
 // reads it with ffi.cast, so it spends time only on the values it keeps. No filtering and no caching: the array
 // is rebuilt on every call, and the caller decides what it wants. See gamedata/scripts/nextray_ini.script for
 // the ffi.cdef that mirrors the two structs.
-u64 CScriptIniFile::sections_view()
+// The records are a translation of CInifile's entries, written straight into the buffer the script owns (see
+// sections_into / lines_into in script_ini_file.h): nothing is cached here, nothing is kept, and these cannot be
+// members of CScriptIniFile anyway, because system_ini() hands the scripts a plain CInifile cast to it - but they do
+// not need to be: Lua passes the address of its own ffi buffer
+u32 CScriptIniFile::sections_into(u64 records, u32 capacity)
 {
 	CInifile::Root& sections = this->sections();
+	const u32 n = u32(sections.size());
+	if (!records || !capacity)
+		return n;
 
-	m_ffi_sections.resize(sections.size());
-	for (size_t i = 0, n = sections.size(); i < n; ++i)
+	// writes what fits and reports the full count: a caller whose buffer turned out too small grows it and asks again
+	const u32 room = capacity < n ? capacity : n;
+	nextray_ini_sect* out = reinterpret_cast<nextray_ini_sect*>(uintptr_t(records));
+	for (u32 i = 0; i < room; ++i)
 	{
-		nextray_ini_sect& r = m_ffi_sections[i];
-		r.name = sections[i].Name.c_str();
-		r.len = sections[i].Name.size();
+		out[i].name = sections[i].Name.c_str();
+		out[i].len = u32(sections[i].Name.size());
 	}
-	return u64(reinterpret_cast<uintptr_t>(m_ffi_sections.data()));
+	return n;
 }
 
-u64 CScriptIniFile::lines_view(LPCSTR S)
+u32 CScriptIniFile::lines_into(LPCSTR S, u64 records, u32 capacity)
 {
 	if (!S || !section_exist(S))
-	{
-		m_ffi_lines.clear();
 		return 0;
-	}
 
 	CInifile::Sect& section = r_section(S);
-	m_ffi_lines.resize(section.Data.size());
-	for (size_t i = 0, n = section.Data.size(); i < n; ++i)
+	const u32 n = u32(section.Data.size());
+	if (!records || !capacity)
+		return n;
+
+	const u32 room = capacity < n ? capacity : n;
+	nextray_ini_line* out = reinterpret_cast<nextray_ini_line*>(uintptr_t(records));
+	for (u32 i = 0; i < room; ++i)
 	{
 		const CInifile::Item& item = section.Data[i];
-		nextray_ini_line& r = m_ffi_lines[i];
 
 		// an empty line's value is a null shared_str, and the script sees "" through r_line as well
 		LPCSTR value = item.second.c_str();
 
-		r.name = item.first.c_str();
-		r.value = value ? value : "";
-		r.name_len = item.first.size();
-		r.value_len = value ? item.second.size() : 0;
+		out[i].name = item.first.c_str();
+		out[i].value = value ? value : "";
+		out[i].name_len = u32(item.first.size());
+		out[i].value_len = value ? u32(item.second.size()) : 0;
 	}
-	return u64(reinterpret_cast<uintptr_t>(m_ffi_lines.data()));
+	return n;
 }
 
 int ini_lines(CScriptIniFile* self, LPCSTR section, LPCSTR prefix, ::luabind::object out)
@@ -310,9 +319,9 @@ void CScriptIniFile::script_register(lua_State* L)
 		.def("section_for_each", &::section_for_each)
 		.def("section_names", &ini_section_names)
 		.def("lines", &ini_lines)
-		// neXt-Ray: the FFI views, see sections_view() / lines_view() in script_ini_file.h
-		.def("sections_view", &CScriptIniFile::sections_view)
-		.def("lines_view", &CScriptIniFile::lines_view)
+		// neXt-Ray: the ini written into a buffer the script owns, see sections_into / lines_into in script_ini_file.h
+		.def("sections_into", &CScriptIniFile::sections_into)
+		.def("lines_into", &CScriptIniFile::lines_into)
 		.def("set_readonly", &CScriptIniFile::set_readonly)
 #endif
 		//Alundaio: END

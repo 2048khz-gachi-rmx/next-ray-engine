@@ -15,7 +15,7 @@
 
 
 
-// neXt-Ray: the FFI views of an ini (see sections_view / lines_view). The layout is mirrored by the ffi.cdef in
+// neXt-Ray: the records of the ini-to-buffer calls (see sections_into / lines_into). The layout is mirrored by the ffi.cdef in
 // gamedata/scripts/nextray_ini.script, so keep the order: the pointers first, then the lengths, and no padding.
 struct nextray_ini_sect
 {
@@ -30,6 +30,7 @@ struct nextray_ini_line
 	u32 name_len;
 	u32 value_len;
 };
+
 
 class CScriptIniFile : public CInifile
 {
@@ -83,18 +84,17 @@ public:
 	// demonized: DLTX
 	::luabind::object DLTX_scriptGetSection(LPCSTR sec);
 
-	// neXt-Ray: every section, and the lines of one section, as an array of records a script reads with ffi.cast:
-	// one call instead of one luabind call and two string interns per value. Returns the address of the array (0
-	// when there is nothing to describe); the count is section_count() / line_count(section). The address stays
-	// valid until the same function is called again on this ini, and the strings stay valid while the ini is not
-	// written to. Nothing is filtered here: what a script keeps is its own decision.
-	u64 sections_view();
-	u64 lines_view(LPCSTR S);
+	// neXt-Ray: every section, and the lines of one section, written as records into a buffer the script owns:
+	// one call instead of one luabind call and two string interns per value, which is what a text load spends its
+	// script time on. The script passes the buffer it allocated (ffi.new, its address as an integer) and the room it
+	// has; what fits is written, the full count is returned, so a script whose buffer turned out too small grows it
+	// and asks again (one call in the normal case, because a generous buffer covers nearly every section). Nothing is cached, nothing is kept: the ini stays the only
+	// owner of its data, and a record is a translation of an entry (a name and a value pointer into the interned
+	// strings plus their lengths), not a view of CInifile's own arrays. Layout mirrored by the ffi.cdef in
+	// aaaa_nextray_ini.script
+	u32 sections_into(u64 records, u32 capacity);
+	u32 lines_into(LPCSTR section, u64 records, u32 capacity);
 #endif
-
-private:
-	xr_vector<nextray_ini_sect> m_ffi_sections;
-	xr_vector<nextray_ini_line> m_ffi_lines;
 
 public:
 DECLARE_SCRIPT_REGISTER_FUNCTION
