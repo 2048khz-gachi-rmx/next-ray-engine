@@ -1,5 +1,6 @@
 #pragma once
 #include "_thread_types.h"
+#include <unordered_map>
 
 #pragma pack(push,4)
 //////////////////////////////////////////////////////////////////////////
@@ -45,9 +46,13 @@ IC bool smem_equal(const smem_value* A, u32 dwCRC, u32 dwLength, u8* ptr)
 class XRCORE_API smem_container
 {
 private:
+	// unsorted: lookup goes through the hash index below, so nothing needs the blocks in order
 	typedef xr_vector<smem_value*> cdb;
+	// crc and length in one key, so a probe is one bucket instead of a binary search over every block
+	typedef std::unordered_multimap<u64, smem_value*> cdb_index;
 	xrCriticalSection cs;
 	cdb container;
+	cdb_index index;
 public:
 	smem_value* dock(u32 dwCRC, u32 dwLength, void* ptr);
 	void clean();

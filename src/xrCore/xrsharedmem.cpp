@@ -9,62 +9,75 @@ smem_value* smem_container::dock(u32 dwCRC, u32 dwLength, void* ptr)
 {
 	VERIFY(dwCRC && dwLength && ptr);
 
+	const u64 key = (u64(dwCRC) << 32) | u64(dwLength);
+
+	// Already docked? One bucket probe instead of a binary search over every block plus a memcmp chain.
 	cs.Enter();
-	smem_value* result = 0;
-
-	// search a place to insert
-	u8 storage[4 * sizeof(u32)];
-	smem_value* value = (smem_value*)storage;
-	value->dwReference.store(0, std::memory_order_relaxed);
-	value->dwCRC = dwCRC;
-	value->dwLength = dwLength;
-	cdb::iterator it = std::lower_bound(container.begin(), container.end(), value, smem_search);
-	cdb::iterator saved_place = it;
-	if (container.end() != it)
 	{
-		// supposedly found
-		for (;; it++)
-		{
-			if (it == container.end()) break;
-			if ((*it)->dwCRC != dwCRC) break;
-			if ((*it)->dwLength != dwLength) break;
-			if (0 == memcmp((*it)->value, ptr, dwLength))
+		auto range = index.equal_range(key);
+		for (auto it = range.first; it != range.second; ++it)
+			if (0 == memcmp(it->second->value, ptr, dwLength))
 			{
-				// really found
-				result = *it;
-				break;
+				smem_value* found = it->second;
+				cs.Leave();
+				return found;
 			}
-		}
 	}
-
-	// if not found - create new entry
-	if (0 == result)
-	{
-		result = (smem_value*)Memory.mem_alloc(4 * sizeof(u32) + dwLength
-#ifdef DEBUG_MEMORY_NAME
-                                               , "storage: smem"
-#endif // DEBUG_MEMORY_NAME
-		);
-		result->dwReference.store(0, std::memory_order_relaxed);
-		result->dwCRC = dwCRC;
-		result->dwLength = dwLength;
-		CopyMemory(result->value, ptr, dwLength);
-		container.insert(saved_place, result);
-	}
-
-	// exit
 	cs.Leave();
-	return result;
+
+	// Not docked yet: copy outside the lock, so decoding threads do not serialise on the copy
+	// (skeleton vertex streams alone are ~100 KB each).
+	smem_value* fresh = (smem_value*)Memory.mem_alloc(4 * sizeof(u32) + dwLength
+#ifdef DEBUG_MEMORY_NAME
+                                                        ,
+                                                       "storage: smem"
+#endif // DEBUG_MEMORY_NAME
+	);
+	fresh->dwReference.store(0, std::memory_order_relaxed);
+	fresh->dwCRC = dwCRC;
+	fresh->dwLength = dwLength;
+	CopyMemory(fresh->value, ptr, dwLength);
+
+	cs.Enter();
+	{
+		// the same block may have been docked by another thread while we were copying
+		auto range = index.equal_range(key);
+		for (auto it = range.first; it != range.second; ++it)
+			if (0 == memcmp(it->second->value, ptr, dwLength))
+			{
+				smem_value* found = it->second;
+				cs.Leave();
+				xr_free(fresh);
+				return found;
+			}
+		if (container.empty())
+			container.reserve(1 << 16);
+		container.push_back(fresh);
+		index.emplace(key, fresh);
+	}
+	cs.Leave();
+
+	return fresh;
 }
 
 void smem_container::clean()
 {
 	cs.Enter();
-	cdb::iterator it = container.begin();
-	cdb::iterator end = container.end();
-	for (; it != end; it++) if (0 == (*it)->dwReference.load(std::memory_order_relaxed)) xr_free(*it);
-	container.erase(remove(container.begin(), container.end(), (smem_value*)0), container.end());
-	if (container.empty()) container.clear();
+	u32 alive = 0;
+	const u32 total = u32(container.size());
+	for (u32 i = 0; i < total; ++i)
+	{
+		smem_value* v = container[i];
+		if (0 == v->dwReference.load(std::memory_order_relaxed))
+			xr_free(v);
+		else
+			container[alive++] = v;
+	}
+	container.resize(alive);
+
+	index.clear();
+	for (smem_value* v : container)
+		index.emplace((u64(v->dwCRC) << 32) | u64(v->dwLength), v);
 	cs.Leave();
 }
 
