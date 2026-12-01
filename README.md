@@ -35,8 +35,9 @@ this machine is 5-10 %, so treat the totals as ±0.3 s and the per-item numbers 
 | [9da703ee](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/9da703eee41f3e93ae6ff6c552140db745f4e43c) | `_g` points at the global table, so `_g.script` is not loaded a second time on every level load | Every load: −125 ms of scripts |
 | [ff8e2314](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/ff8e2314e5a004a11c1d7f14fc2f50ea42c67bed) | `reserve(size - 1)` on an empty file listing no longer wraps to `SIZE_MAX` | drive-by fix, really... |
 
-Two of the items are on the mod side (the ini readers and the detours that use `nextray_ini`); they live in a Mod
-Organizer mod, not in this repo.
+Two of the items are on the mod side: the ini readers and the detours that use `nextray_ini` live in
+[gamma-patches](https://github.com/2048khz-gachi-rmx/gamma-patches), a Mod Organizer mod that has to sit at the bottom
+of the left pane.
 
 ## Settings and files
 
