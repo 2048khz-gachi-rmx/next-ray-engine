@@ -1,3 +1,55 @@
+# neXt-Ray: the load time work in this fork
+
+This fork is [neXt-Ray](https://github.com/Ozicom23/next-ray-engine) with one focus: how long a level load takes.
+Same game, same mod list, same saves, no visual change. Everything below is measured on one GAMMA 0.9.5 install
+(Mod Organizer, ~800 mods), release build, shader cache warm, same save, same two actions:
+
+| | before | after |
+| --- | --- | --- |
+| Start the game, load the save (Red Forest) | 7.11 s | **4.89 s** |
+| Fast travel, Red Forest → Army Warehouses | 7.13 s | **4.76 s** |
+
+"Before" is upstream neXt-Ray with only the tracing commits on top, built and run the same way. Run-to-run spread on
+this machine is 5-10 %, so treat the totals as ±0.3 s and the per-item numbers below as the real evidence.
+
+## Functional changes
+
+| Change | What it does | Effect |
+| --- | --- | --- |
+| [ca520e97](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/ca520e973e7f2c2a0095b883943622b47f2d819b) | A load's models are decoded on worker threads; the main thread takes a still-queued model over instead of waiting for it | Travel: spawn frames 591 → 283 ms, main-thread decodes 499 → 138 |
+| [7fd516bf](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/7fd516bf81d941f6987f1569f9df53789420b6db) | Shared memory blocks (animation keys, skeleton vertex streams) are found in a hash instead of a binary search over a sorted vector, and a new block is copied outside the lock | Initial load: motion parsing 810 → 117 ms. |
+| [b190e386](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/b190e3861c32f6c6f656d3c649c6d658b9a21042) | An ini section indexes its own lines instead of binary searching them on every read | A save load's ~1.35 M ini reads: from a binary search plus string compares to one hash probe. I lost the measurement 💀 |
+| [c869c7e9](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/c869c7e99cba10cba0f2b87d38f3ed37c327be13) | The prefetch stops walking the process heap twice just to log its memory use | Game start: −229 ms |
+| [c7458635](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/c74586354fd88cab93b34e62b9fe380e5c4258e6) | A line's file name is built once per file instead of per line, and the parser reuses one section buffer | Initial: −117 ms. Travel: −26 ms |
+| [85bfbc29](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/85bfbc2967d62e381f8076cbf35b31fe4a342125) | `ini_sys:sections_into` and `lines_into`: scripts read sections and lines straight into a buffer they own | New API. A 22,142-section scan costs ~30 ms instead of ~220 ms of per-section calls |
+| [352a7c3a](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/352a7c3a282768fd9b25aa445121dfa0bcf5a73d), [58e88763](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/58e88763da475125752b2e3f5cc36a0c4c404201), [3ca7ce87](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/3ca7ce878d02fa06e5a5cdb84c3d10478f2ef68a), [0468f432](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/0468f43277134e63901aa6d93738e2516f4cf287) | `nextray_ini`: the ini as memory for Lua - records of pointers and lengths, no luabind call or intern per value | New API. `aol_anim_transitions`' walk of 457,276 lines: 151 → 30 ms |
+| [7b7fdc51](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/7b7fdc51f2fb92e5a147a0268cc75affc034285d) and its follow-ups [fd02379a](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/fd02379a7a749b90f5ca45f420c96e4f15d02b75), [de5e03d5](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/de5e03d5b00c9094b6c12e34924aec6112654c38), [463b8a1c](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/463b8a1c6b8118581054955208f660de520d752f), [75abd3b5](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/75abd3b563d4b577471a1ddf211bb9ac11792055) | `alife_object` answers from the server object registry that GAMMA's callbacks already keep | A 65,534-id scan: 13.1 → 1.0-1.5 ms, per call |
+| [4cf4564e](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/4cf4564e72de4ff89b1428c6b7b8cf8566c3dc10) | The wrapped ini readers go straight to the engine's call - the cache they check cannot hold anything | Per read: three `type()` checks and a cache lookup removed. Didn't measure |
+| [e5e48f4a](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/e5e48f4a307af78330e169f1cc2cf5d5ca6133f5) | A folder listed less than ten seconds ago is reused instead of walked again through the VFS | Rescans: 141 → 64-96 ms per load |
+| [61e59175](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/61e59175dc8d5ba2650eb0b27a019fc96774227a) | Patrol paths are inserted into their sorted registry in one call instead of 16,026 single inserts | Every load: 117.9 → 20-26 ms |
+| [602a93dd](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/602a93dddb253f0f158f7c6ee151080cd7793312) | The teardown no longer collects all Lua garbage when a level change is already queued | Teardown: −80 ms |
+| [e7c85846](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/e7c858468017533551b03803fd180931b5dba6da) | A load's known heavy models start at `LoadBegin`, and the spawn batch queues ahead of the level's prefetch list | First load: 994 → 183 ms of waits. Later loads start with them ready |
+| [f340f76c](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/f340f76c75a18f5920e7c66d4531ea837625d53a) | The duplicate-object-id check only runs in debug builds | Two registry finds per object skipped (41k per save load) |
+| [709b6d7b](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/709b6d7b94b0ac38cb02af5052b5d50d1e454f29) | Decoded motion sets survive a device reset instead of being re-parsed | Only after a device reset: one OMF parse (~0.7 s) saved |
+| [748d4737](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/748d4737f4df7100573d3cdf4a8caf7229c301b4) | The level's prefetch list is decoded by the workers instead of one model at a time at game start | Game start: 127 ms overlapped |
+| [9da703ee](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/9da703eee41f3e93ae6ff6c552140db745f4e43c) | `_g` points at the global table, so `_g.script` is not loaded a second time on every level load | Every load: −125 ms of scripts |
+| [ff8e2314](https://github.com/2048khz-gachi-rmx/next-ray-engine/commit/ff8e2314e5a004a11c1d7f14fc2f50ea42c67bed) | `reserve(size - 1)` on an empty file listing no longer wraps to `SIZE_MAX` | drive-by fix, really... |
+
+Two of the items are on the mod side (the ini readers and the detours that use `nextray_ini`); they live in a Mod
+Organizer mod, not in this repo.
+
+## Settings and files
+
+- `models_decode_threads <1..8>`: decode workers, default 4.
+- `spawn_prefetch_on_load 0|1`: turn the load's model pre-pass off, to compare.
+- `appdata\nextray_heavy_models.txt`: the models the load starts early, learned from earlier loads (name and the
+  microseconds it took). Delete it to start learning again; the first load after that pays ~1 s for one stalker model.
+- `appdata\nextray_trace_load`: create this file to get `logs\load_trace_<n>.json` per load, a Chrome trace of the
+  whole load including the worker threads.
+- `[CPU passes]` in the log prints the aggregated per-scope totals for the load, with call counts.
+
+---
+
 <p align="center"><img src="docs/splash.png" width="500" alt="neXt-Ray x64 / DX12"></p>
 
 <p align="center"><a href="https://ko-fi.com/ozicom23"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a></p>
