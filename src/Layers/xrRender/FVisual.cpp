@@ -106,6 +106,9 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 #endif // (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 	}
 
+	// VBs, IBs and the geometry: for a static mesh this is the whole cost of the load
+	PROF_EVENT("model: geom");
+
 	// read vertices
 	if (!loaded_v && (dwFlags & VLOAD_NOVERTICES) == 0)
 	{

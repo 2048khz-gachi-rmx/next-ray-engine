@@ -170,6 +170,7 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 	IReader* LD = data->open_chunk(OGF_S_LODS);
 	if (LD)
 	{
+		PROF_EVENT("model: lods");
 		string_path short_name;
 		xr_strcpy(short_name, sizeof(short_name), N);
 
@@ -205,6 +206,8 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 #endif
 
 	// Globals
+	{
+	PROF_EVENT("model: bones");
 	bone_map_N = xr_new<accel>();
 	bone_map_P = xr_new<accel>();
 	bones = xr_new<vecBones>();
@@ -276,8 +279,11 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 
 	// Free parents
 	L_parents.clear();
+	}
 
 	// IK data
+	{
+	PROF_EVENT("model: ik data");
 	IReader* IKD = data->open_chunk(OGF_S_IKDATA);
 	if (IKD)
 	{
@@ -300,9 +306,11 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 		(*bones)[LL_GetBoneRoot()]->CalculateM2B(Fidentity);
 		IKD->close();
 	}
+	}
 
 	// after load process
 	{
+		PROF_EVENT("model: after load");
 		for (u16 child_idx = 0; child_idx < (u16)children.size(); child_idx++)
 			LL_GetChild(child_idx)->AfterLoad(this, child_idx);
 	}

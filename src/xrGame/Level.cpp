@@ -63,6 +63,7 @@
 #include "alife_object_registry.h"
 #include "lua_sampler.h"
 #include "model_decode.h"
+#include "load_stats.h"
 
 #ifdef DEBUG
 #include "level_debug.h"
@@ -837,6 +838,11 @@ void CLevel::ProcessGameEvents()
 		}
 	}
 
+	// The one batch a level change delivers: timed and counted here, because the load's counters are dumped at
+	// LoadEnd, before any of these objects exist.
+	bool load_batch = false;
+	CTimer load_batch_timer;
+
 	// Game events
 	{
 #ifdef SPAWN_ANTIFREEZE
@@ -844,7 +850,14 @@ void CLevel::ProcessGameEvents()
 		// events once the game runs, so here the prefetcher would sit idle while the main thread loads every model.
 		// Queue the batch's models first and the workers load them while this thread reads configs and spawns.
 		// Only a load delivers a batch this large, and a gameplay frame must not pay for the scan.
-		if (spawn_antifreeze && spawn_prefetch_on_load && events_to_process.size() >= 256 && ai().get_alife())
+		// Measured even with the prefetch off, so the two halves of an A/B land in the log the same way
+		if (events_to_process.size() >= 256)
+		{
+			load_batch = true;
+			load_batch_timer.Start();
+			load_stats::mark();
+		}
+		if (spawn_antifreeze && spawn_prefetch_on_load && load_batch && ai().get_alife())
 		{
 			PROF_EVENT("ProcessGameEvents: queue the spawn batch's models");
 			NET_Packet tmp;
@@ -991,6 +1004,13 @@ void CLevel::ProcessGameEvents()
 
 	if (OnServer() && GameID() != eGameIDSingle)
 		Game().m_WeaponUsageStatistic->Send_Check_Respond();
+
+	if (load_batch)
+	{
+		Msg("* [spawn batch] %u ms for %u events", load_batch_timer.GetElapsed_ms(), u32(events_to_process.size()));
+		load_stats::dump("spawn batch");
+		model_decode::dump("spawn batch");
+	}
 }
 
 #ifdef DEBUG_MEMORY_MANAGER

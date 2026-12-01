@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "load_stats.h"
 #pragma hdrstop
 
 #include "fs_internal.h"
@@ -167,6 +168,7 @@ static constexpr size_t k_line_index_min = 32;
 
 void CInifile::BuildSectIndex()
 {
+	++load_stats::sect_index_builds;
 	SectIndex& X = m_sect_index;
 	X.slots.clear();
 	X.mask = 0;
@@ -211,6 +213,7 @@ void CInifile::BuildSectIndex()
 
 void CInifile::Sect::BuildLineIndex() const
 {
+	++load_stats::line_index_builds;
 	const size_t n = Data.size();
 	m_line_data = Data.data();
 	m_line_size = n;
@@ -250,6 +253,7 @@ void CInifile::Sect::BuildLineIndex() const
 
 const CInifile::Item* CInifile::Sect::find_item(LPCSTR L) const
 {
+	++load_stats::line_finds;
 	if (!L)
 		return nullptr;
 
@@ -279,6 +283,7 @@ const CInifile::Item* CInifile::Sect::find_item(LPCSTR L) const
 
 CInifile::RootCIt CInifile::FindSect(LPCSTR S) const
 {
+	++load_stats::sect_finds;
 	const SectIndex& X = m_sect_index;
 	if (g_ini_index && S && X.mask && X.data == DATA.data() && X.size == DATA.size())
 	{
@@ -314,6 +319,7 @@ CInifile::CInifile(IReader* F, LPCSTR path
 )
 {
 	PROF_EVENT("CInifile::CInifile IReader");
+	++load_stats::ini_ctors;
 	m_file_name[0] = 0;
 	m_flags.zero();
 	m_flags.set(eSaveAtEnd, FALSE);

@@ -31,6 +31,7 @@
 #include <unicode\ucnv.h>
 #include <discord\discord.h>
 #include "../xrCore/profiler.h"
+#include "../xrCore/load_stats.h"
 #include "../xrCore/model_decode.h"
 
 #include "xrSash.h"
@@ -1734,6 +1735,7 @@ void CApplication::LoadBegin()
 	ll_dwReference++;
 	if (1 == ll_dwReference)
 	{
+		load_stats::reset();
 		model_decode::reset();
 		g_appLoaded = FALSE;
 		g_screen_fade.on_load_begin();
@@ -1768,6 +1770,8 @@ void CApplication::LoadEnd()
 	if (0 == ll_dwReference)
 	{
 		Msg("* phase time: %d ms", phase_timer.GetElapsed_ms());
+		load_stats::dump("one load, to here");
+		model_decode::dump("one load, to here");
 		if (ps_stat_memory_on_load)
 		{
 			Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);

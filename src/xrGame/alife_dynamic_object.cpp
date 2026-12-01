@@ -8,6 +8,8 @@
 
 #include "stdafx.h"
 #include "xrServer_Objects_ALife.h"
+#include "load_stats.h"
+#include <chrono>
 #include "alife_simulator.h"
 #include "alife_schedule_registry.h"
 #include "alife_graph_registry.h"
@@ -29,14 +31,24 @@ void CSE_ALifeDynamicObject::on_spawn()
 void CSE_ALifeDynamicObject::on_register()
 {
 	CSE_ALifeObject* object = this;
+	++load_stats::alife_onreg;
+	const auto t0 = std::chrono::steady_clock::now();
 	while (object->ID_Parent != ALife::_OBJECT_ID(-1))
 	{
 		object = ai().alife().objects().object(object->ID_Parent);
 		VERIFY(object);
 	}
+	const auto t1 = std::chrono::steady_clock::now();
 
-	if (!alife().graph().level().object(object->ID, true))
+	const bool on_level = alife().graph().level().object(object->ID, true) != nullptr;
+	if (!on_level)
 		clear_client_data();
+	const auto t2 = std::chrono::steady_clock::now();
+
+	load_stats::alife_walk_us += u64(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
+	load_stats::alife_level_us += u64(std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count());
+	if (!on_level)
+		++load_stats::alife_cleared;
 
     ::luabind::functor<void> funct;
 	bool found;

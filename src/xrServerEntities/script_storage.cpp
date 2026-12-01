@@ -507,7 +507,7 @@ void CScriptStorage::reinit()
 #endif
 	if (m_virtual_machine)
 		lua_close(m_virtual_machine);
-	
+
 #ifdef USE_GSC_MEM_ALLOC
     m_virtual_machine = lua_newstate(lua_alloc, NULL);
 #else
@@ -1410,9 +1410,17 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 		const u64 run = t_end - t_compiled > inner ? t_end - t_compiled - inner : 0;
 		t_run += run;
 		files++;
-		per_file.push_back({ xr_string(caNameSpaceName ? caNameSpaceName : caScriptName), t_end - t_begin - inner, t_unlocalized - t_opened, run });
+		// The file, not the namespace: nine different scripts keyed "_G" or "_g" used to be one indistinguishable row
+		xr_string file_label = caScriptName ? caScriptName : "?";
+		if (caNameSpaceName && xr_strcmp(caNameSpaceName, "_G") != 0)
+		{
+			file_label += " [";
+			file_label += caNameSpaceName;
+			file_label += "]";
+		}
+		per_file.push_back({ file_label, t_end - t_begin - inner, t_unlocalized - t_opened, run });
 #ifdef XRGAME_EXPORTS
-		mod_cost::load_add(caNameSpaceName ? caNameSpaceName : caScriptName, float(ms(t_end - t_begin - inner)));
+		mod_cost::load_add(file_label.c_str(), float(ms(t_end - t_begin - inner)));
 #endif
 	}
 	//	luaJIT_setmode	(lua(),0,LUAJIT_MODE_ENGINE|LUAJIT_MODE_ON);						// Oles

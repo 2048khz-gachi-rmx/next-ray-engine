@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "load_stats.h"
+#include <chrono>
 #include "model_decode.h"
 #pragma hdrstop
 
@@ -87,6 +89,7 @@ dxRender_Visual* CModelPool::Instance_Create(u32 type)
 
 dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 {
+	++load_stats::model_dups;
 	R_ASSERT(V);
 	dxRender_Visual* N = Instance_Create(V->Type);
 	N->Copy(V);
@@ -103,8 +106,41 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 	}
 }
 
+// Where a load's model time actually goes: all of it, and the part only the main thread could do
+struct load_timer_t
+{
+	std::chrono::steady_clock::time_point t0;
+	bool main_thread;
+	std::string name;
+	explicit load_timer_t(const char* n)
+	    : t0(std::chrono::steady_clock::now()), main_thread(model_decode::on_main_thread()), name(n)
+	{
+	}
+	~load_timer_t()
+	{
+		// steady_clock, not CPU::QPC: that one ticks at qpc_freq (~10 MHz), not at clk_per_second
+		const u64 us = u64(std::chrono::duration_cast<std::chrono::microseconds>(
+		                       std::chrono::steady_clock::now() - t0)
+		                       .count());
+		load_stats::model_load_us += us;
+		if (!main_thread)
+			return;
+		load_stats::model_load_us_main += us;
+		++load_stats::model_loads_main;
+		if (model_decode::covered(name.c_str()))
+		{
+			++load_stats::model_loads_main_cov;
+			return;
+		}
+		// A model the pre-pass did not know about: it is the coverage gap, and these are its names
+		if (us > 50000) Msg("* [model load] main thread, not pre-passed: %s, %u ms", name.c_str(), u32(us / 1000));
+	}
+};
+
 dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, bool assert)
 {
+	++load_stats::model_loads;
+	load_timer_t load_timer(N);
 	dxRender_Visual* V;
 	string_path fn;
 	string_path name;
@@ -140,34 +176,51 @@ dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, b
 	if (bLogging)		Msg		("- Uncached model loading: %s",fn);
 #endif // DEBUG
 
-	IReader* data = FS.r_open(fn);
+	IReader* data;
+	{
+		PROF_EVENT("model: open");
+		data = FS.r_open(fn);
+	}
 	ogf_header H;
 	data->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
-	V = Instance_Create(H.type);
 	{
+		PROF_EVENT("model: create");
+		V = Instance_Create(H.type);
+	}
+	{
+		PROF_EVENT("model: visual Load");
 #ifdef USE_DX11
 		gpu_memory::scope gpu_scope(gpu_memory::buf_model, N);
 #endif
 		V->Load(N, data, 0);
 	}
 	FS.r_close(data);
-	g_pGamePersistent->RegisterModel(V);
+	{
+		PROF_EVENT("model: register");
+		g_pGamePersistent->RegisterModel(V);
 
-	// Registration
-	if (allow_register) 
-		V = Instance_Register(N, V);
+		// Registration
+		if (allow_register)
+			V = Instance_Register(N, V);
+	}
 
 	return V;
 }
 
 dxRender_Visual* CModelPool::Instance_Load(LPCSTR name, IReader* data, BOOL allow_register)
 {
+	++load_stats::model_loads;
+	load_timer_t load_timer(name);
 	dxRender_Visual* V;
 
 	ogf_header H;
 	data->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
-	V = Instance_Create(H.type);
 	{
+		PROF_EVENT("model: child create");
+		V = Instance_Create(H.type);
+	}
+	{
+		PROF_EVENT("model: child Load");
 #ifdef USE_DX11
 		gpu_memory::scope gpu_scope(gpu_memory::buf_model, name);
 #endif
@@ -335,8 +388,10 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 			Pool.erase(it);
 		}
 	}
+	++load_stats::model_creates;
 	if (pooled)
 	{
+		++load_stats::model_pool_hits;
 		pooled->Spawn();
 		return pooled;
 	}

@@ -811,6 +811,7 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		}
 
 		// Check compatibility
+		PROF_EVENT("model: motion file");
 		m_Motions.push_back(SMotionsSlot());
 		bool create_res = true;
 		if (!g_pMotionsContainer->has(_path)) //optimize fs operations
@@ -829,6 +830,7 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 	};
 
 	// Load animation
+	PROF_EVENT("model: motions");
 	if (data->find_chunk(OGF_S_MOTION_REFS))
 	{
 		string_path items_nm;

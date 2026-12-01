@@ -186,6 +186,9 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 
 bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 {
+	// the self time of this scope is the save's file handling - open, validate, title, unload/reload of the
+	// registries - none of which the buffer load below measures
+	PROF_EVENT("A-Life load: save file");
 	LPCSTR game_saves_path = FS.get_path("$game_saves$")->m_Path;
 
 	string_path save_name;
@@ -230,8 +233,11 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 	*/
 	g_pGamePersistent->LoadTitle();
 
-	unload();
-	reload(m_section);
+	{
+		PROF_EVENT("A-Life load: unload/reload");
+		unload();
+		reload(m_section);
+	}
 
 	u32 source_count = stream->r_u32();
 	void* source_data = xr_malloc(source_count);
@@ -243,7 +249,10 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 	load(source_data, source_count, file_name);
 	xr_free(source_data);
 
-	groups().on_after_game_load();
+	{
+		PROF_EVENT("A-Life load: groups after load");
+		groups().on_after_game_load();
+	}
 
 	VERIFY(graph().actor());
 

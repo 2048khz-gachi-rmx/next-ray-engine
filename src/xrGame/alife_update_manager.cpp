@@ -362,7 +362,10 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 	}
 
 	if (g_pGameLevel)
+	{
+		PROF_EVENT("Load Alife Simulator: on alife loaded");
 		Level().OnAlifeSimulatorLoaded();
+	}
 
 #ifdef DEBUG
 	Msg									("* Loading alife simulator is successfully completed (%7.3f Mb)",float(Memory.mem_usage() - memory_usage)/1048576.0);
